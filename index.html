@@ -272,6 +272,9 @@
                         <button type="button" onclick="openRestoreDataModal()" class="text-[11px] bg-white/15 hover:bg-white/25 text-white px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 transition">
                             <i data-lucide="upload" class="w-3 h-3"></i> 백업 데이터 불러오기
                         </button>
+                        <button type="button" onclick="recoverFromBrowserStorage()" class="text-[11px] bg-emerald-500/90 hover:bg-emerald-500 text-white px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 transition">
+                            <i data-lucide="search" class="w-3 h-3"></i> 브라우저 저장소 스캔 복구
+                        </button>
                     </div>
                 </div>
 
@@ -931,84 +934,158 @@
         }
 
         function findLegacyFullStateFromStorage() {
+            const priorityKeys = [
+                'smart_class_bank_state_v2',
+                'smart_class_bank_state_v1',
+                'smart_class_bank_state_v1_ver'
+            ];
+
+            for (const pKey of priorityKeys) {
+                try {
+                    const rawP = localStorage.getItem(pKey);
+                    if (!rawP) continue;
+                    const parsedP = JSON.parse(rawP);
+                    if (parsedP && typeof parsedP === 'object') {
+                        const stuList = Array.isArray(parsedP.students)
+                            ? parsedP.students
+                            : Array.isArray(parsedP.accounts)
+                            ? parsedP.accounts
+                            : Array.isArray(parsedP.members)
+                            ? parsedP.members
+                            : [];
+                        return { ...parsedP, students: stuList };
+                    }
+                } catch (_) {}
+            }
+
             try {
+                let bestCandidate = null;
+                let bestScore = -1;
+
                 for (let i = 0; i < localStorage.length; i++) {
                     const key = localStorage.key(i);
                     if (!key || key === STORAGE_KEY || key === ROSTER_BACKUP_KEY) continue;
-                    const val = JSON.parse(localStorage.getItem(key) || 'null');
-                    if (val && typeof val === 'object' && Array.isArray(val.students) && val.students.length > 0) {
+                    const rawVal = localStorage.getItem(key);
+                    if (!rawVal) continue;
+                    let val = null;
+                    try {
+                        val = JSON.parse(rawVal);
+                    } catch (_) {
+                        continue;
+                    }
+                    if (!val || typeof val !== 'object') continue;
+
+                    const studentsArr = Array.isArray(val.students)
+                        ? val.students
+                        : Array.isArray(val.accounts)
+                        ? val.accounts
+                        : Array.isArray(val.members)
+                        ? val.members
+                        : null;
+
+                    if (studentsArr && studentsArr.length > 0) {
                         const isDefaultSampleOnly =
-                            val.students.length === 3 &&
-                            ['고경태', '이할미', 'T1'].every((nm) => val.students.some((s) => s.name === nm));
-                        if (!isDefaultSampleOnly || (Array.isArray(val.transactions) && val.transactions.length > 0)) {
-                            return val;
+                            studentsArr.length === 3 &&
+                            ['고경태', '이할미', 'T1'].every((nm) => studentsArr.some((s) => s.name === nm)) &&
+                            (!Array.isArray(val.transactions) || val.transactions.length === 0);
+
+                        if (!isDefaultSampleOnly) {
+                            const txCount = Array.isArray(val.transactions) ? val.transactions.length : 0;
+                            const savCount = Array.isArray(val.savings) ? val.savings.length : 0;
+                            const score = studentsArr.length * 10 + txCount + savCount * 3;
+                            if (score > bestScore) {
+                                bestScore = score;
+                                bestCandidate = { ...val, students: studentsArr };
+                            }
                         }
                     }
                 }
+                return bestCandidate;
             } catch (err) {
                 console.error(err);
             }
             return null;
         }
 
+        // 저장된 상태를 불러오고, 필요 시 이전 localStorage 키나 명단 백업에서 복구
         function loadState() {
+            const init = getInitialState();
             try {
-                const raw = localStorage.getItem(STORAGE_KEY);
-                const init = getInitialState();
-                const legacyState = findLegacyFullStateFromStorage();
-                const recoveredStudents = findAnyExistingStudentsFromStorage();
-
-                if (!raw) {
+                const legacy = findLegacyFullStateFromStorage();
+                if (legacy && Array.isArray(legacy.students) && legacy.students.length > 0) {
                     appState = {
                         ...init,
-                        ...(legacyState || {}),
-                        students: (legacyState && Array.isArray(legacyState.students) && legacyState.students.length ? legacyState.students : recoveredStudents) || init.students
+                        ...legacy,
+                        teacherPin: legacy.teacherPin || legacy.adminPin || init.teacherPin,
+                        students: legacy.students,
+                        savings: Array.isArray(legacy.savings) ? legacy.savings : [],
+                        stocks: Array.isArray(legacy.stocks) && legacy.stocks.length > 0 ? legacy.stocks : init.stocks,
+                        transactions: Array.isArray(legacy.transactions) ? legacy.transactions : []
                     };
                     saveState();
                     return;
                 }
-                const parsed = JSON.parse(raw);
-                const parsedIsOnlyDefault =
-                    Array.isArray(parsed.students) &&
-                    parsed.students.length === 3 &&
-                    ['고경태', '이할미', 'T1'].every((nm) => parsed.students.some((s) => s.name === nm)) &&
-                    (!Array.isArray(parsed.transactions) || parsed.transactions.length === 0);
 
-                const source = parsedIsOnlyDefault && legacyState ? { ...legacyState, ...parsed, students: legacyState.students } : parsed;
-                const parsedStudents = Array.isArray(source.students) && source.students.length ? source.students : null;
-                const resolvedStudents = parsedStudents || recoveredStudents || init.students;
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && typeof parsed === 'object') {
+                        appState = {
+                            ...init,
+                            ...parsed,
+                            students: Array.isArray(parsed.students) && parsed.students.length > 0
+                                ? parsed.students
+                                : (findAnyExistingStudentsFromStorage() || init.students),
+                            savings: Array.isArray(parsed.savings) ? parsed.savings : init.savings,
+                            stocks: Array.isArray(parsed.stocks) && parsed.stocks.length > 0 ? parsed.stocks : init.stocks,
+                            transactions: Array.isArray(parsed.transactions) ? parsed.transactions : []
+                        };
+                        saveState();
+                        return;
+                    }
+                }
 
+                const rosterBackup = findAnyExistingStudentsFromStorage();
                 appState = {
                     ...init,
-                    ...source,
-                    students: resolvedStudents,
-                    savings: Array.isArray(parsed.savings)
-                        ? parsed.savings.map((s) => {
-                            const months = Number(s.termMonths) || 12;
-                            return {
-                                ...s,
-                                termMonths: months,
-                                termLabel: s.termLabel || (months === 12 ? '1년' : `${months}개월`),
-                                monthlyAmount: Number(s.monthlyAmount || s.principal || 0),
-                                principal: Number(s.principal || 0),
-                                paidCycles: Number(s.paidCycles || 1),
-                                missedCount: Number(s.missedCount || 0),
-                                maturityDate: s.maturityDate || todayYMD(12),
-                                status: s.status || 'active'
-                            };
-                        })
-                        : init.savings,
-                    stocks: Array.isArray(parsed.stocks) && parsed.stocks.length ? parsed.stocks : init.stocks,
-                    transactions: Array.isArray(parsed.transactions) ? parsed.transactions : []
+                    students: rosterBackup || init.students
                 };
                 saveState();
             } catch (err) {
-                const recoveredStudents = findAnyExistingStudentsFromStorage();
-                appState = {
-                    ...getInitialState(),
-                    students: recoveredStudents || getInitialState().students
-                };
-                saveState();
+                console.error(err);
+                appState = init;
+            }
+        }
+
+        function recoverFromBrowserStorage() {
+            try {
+                const legacy = findLegacyFullStateFromStorage();
+                const roster = findAnyExistingStudentsFromStorage();
+                if (legacy) {
+                    const init = getInitialState();
+                    appState = {
+                        ...init,
+                        ...legacy,
+                        students: legacy.students,
+                        savings: Array.isArray(legacy.savings) ? legacy.savings : appState.savings || [],
+                        stocks: Array.isArray(legacy.stocks) && legacy.stocks.length ? legacy.stocks : init.stocks,
+                        transactions: Array.isArray(legacy.transactions) ? legacy.transactions : appState.transactions || []
+                    };
+                    saveState();
+                    renderTeacherView();
+                    showNotice(`브라우저 저장소에서 ${appState.students.length}명 학생 자료와 거래내역을 복구했습니다!`);
+                    return;
+                }
+                if (roster && roster.length > 0) {
+                    appState.students = roster;
+                    saveState();
+                    renderTeacherView();
+                    showNotice(`브라우저 저장소에서 ${roster.length}명 학생 명단을 복구했습니다!`);
+                    return;
+                }
+                showNotice('이 브라우저 저장소에서 이전 학생 자료를 찾지 못했습니다. (다른 기기/브라우저에 저장됐거나 전체 초기화됐을 수 있습니다.)');
+            } catch (err) {
+                showNotice('저장소 스캔 중 오류가 발생했습니다.');
             }
         }
 
@@ -1077,25 +1154,35 @@
                 const p2 = today.split('-').map(Number);
                 const d1 = new Date(p1[0], (p1[1] || 1) - 1, p1[2] || 1);
                 const d2 = new Date(p2[0], (p2[1] || 1) - 1, p2[2] || 1);
-                const diff = Math.round((d2 - d1) / MS_PER_DAY);
-                appState.lastProcessedDay = today;
+                const diff = Math.max(0, Math.floor((d2 - d1) / MS_PER_DAY));
                 if (diff > 0) {
                     processRealDays(diff);
                 }
+                appState.lastProcessedDay = today;
+                saveState();
             }
         }
 
-        function formatShortAccountCode(accountNo) {
-            const digits = String(accountNo || '').replace(/\D/g, '');
-            if (!digits) return '0000';
-            return digits.slice(-4).padStart(4, '0');
+        function formatShortAccountCode(accountNo, fallbackIndex = 0) {
+            const raw = String(accountNo || '').trim();
+            const digits = raw.replace(/\D/g, '');
+            if (digits.length >= 4) {
+                return digits.slice(-4);
+            }
+            if (digits.length > 0) {
+                return digits.padStart(4, '0');
+            }
+            if (raw.length > 0) {
+                return raw.slice(-4).padStart(4, '0');
+            }
+            return String(fallbackIndex + 1).padStart(4, '0');
         }
 
         function renderLoginSelect() {
             const sel = document.getElementById('loginStudentSelect');
             if (!sel) return;
             sel.innerHTML = appState.students
-                .map((s) => `<option value="${s.id}">${s.name} (${formatShortAccountCode(s.accountNo)})</option>`)
+                .map((s, idx) => `<option value="${s.id}">${s.name} (${formatShortAccountCode(s.accountNo || s.code || s.number, idx)})</option>`)
                 .join('');
             onLoginStudentSelectChange();
         }

@@ -21,6 +21,8 @@
             font-family: 'Noto Sans KR', 'Inter', sans-serif;
             background-color: #f1f5f9;
             user-select: none;
+            word-break: keep-all;
+            overflow-wrap: break-word;
         }
         .hidden {
             display: none !important;
@@ -60,18 +62,18 @@
                 <div class="w-8 h-8 rounded-xl bg-blue-600 flex items-center justify-center text-white font-bold shadow-sm">
                     <i data-lucide="landmark" class="w-5 h-5"></i>
                 </div>
-                <div>
+                <div class="min-w-0">
                     <h1 class="font-bold text-slate-800 text-base leading-tight">우리반 똑똑뱅크</h1>
-                    <p class="text-[11px] text-emerald-600 font-semibold flex items-center gap-1" id="syncStatusText">
-                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> 실시간 동기화 연결 중...
+                    <p class="text-[11px] text-emerald-600 font-semibold flex items-start gap-1 leading-snug break-keep" id="syncStatusText">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse mt-1 shrink-0"></span> <span>실시간 동기화 연결 중...</span>
                     </p>
                 </div>
             </div>
 
-            <div class="flex items-center gap-2">
-                <button id="modeToggleBtn" onclick="handleTeacherModeClick()" class="px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition flex items-center gap-1">
-                    <i data-lucide="lock" id="modeBtnIcon" class="w-3.5 h-3.5"></i>
-                    <span id="modeBtnText">선생님 모드</span>
+            <div class="flex items-center gap-2 shrink-0">
+                <button id="modeToggleBtn" onclick="handleTeacherModeClick()" class="px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition flex items-center gap-1 whitespace-nowrap shrink-0">
+                    <i data-lucide="lock" id="modeBtnIcon" class="w-3.5 h-3.5 shrink-0"></i>
+                    <span id="modeBtnText" class="whitespace-nowrap">선생님 모드</span>
                 </button>
             </div>
         </header>
@@ -116,15 +118,15 @@
                             <input type="password" id="studentLoginPinInput" inputmode="numeric" maxlength="6" placeholder="••••" onkeydown="if(event.key==='Enter') handleStudentLogin()" class="w-full text-center tracking-widest text-xl font-black border border-slate-200 rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500">
                         </div>
                     </div>
-
-                    <button id="studentLoginSubmitBtn" onclick="handleStudentLogin()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl text-sm shadow-md transition active:scale-98">
-                        내 통장 열기
-                    </button>
-
-                    <div class="pt-2 border-t border-slate-100">
+                    <div class="pt-2 border-t border-slate-100 space-y-1.5">
                         <button type="button" onclick="openImportRosterModal()" class="text-[11px] text-slate-400 hover:text-blue-600 font-semibold underline">
                             우리반 명단이 안 보이나요? (배포 링크/코드 입력)
                         </button>
+                        <div>
+                            <button type="button" onclick="refreshFromCloudNow()" class="text-[11px] text-blue-600 hover:text-blue-700 font-bold">
+                                ↻ 최신 클라우드 데이터 불러오기
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -882,8 +884,8 @@ service cloud.firestore {
             if (!syncEl) return;
             const dotClass = isOnline ? 'bg-emerald-500' : 'bg-amber-400';
             const txtClass = isOnline ? 'text-emerald-600' : 'text-amber-600';
-            syncEl.className = `text-[11px] ${txtClass} font-semibold flex items-center gap-1`;
-            syncEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${dotClass}"></span> ${text}`;
+            syncEl.className = `text-[11px] ${txtClass} font-semibold flex items-start gap-1 leading-snug break-keep`;
+            syncEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${dotClass} mt-1 shrink-0"></span> <span class="break-keep">${text}</span>`;
         }
 
         function parseCloudSettingsFromUrlAndStorage() {
@@ -1519,8 +1521,8 @@ service cloud.firestore {
 
             if (btn) {
                 btn.className = isTeacherOpen
-                    ? 'px-3.5 py-1.5 rounded-full text-xs font-bold bg-amber-100/90 text-amber-800 hover:bg-amber-200/80 transition flex items-center gap-1.5'
-                    : 'px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition flex items-center gap-1';
+                    ? 'px-3.5 py-1.5 rounded-full text-xs font-bold bg-amber-100/90 text-amber-800 hover:bg-amber-200/80 transition flex items-center gap-1.5 whitespace-nowrap shrink-0'
+                    : 'px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition flex items-center gap-1 whitespace-nowrap shrink-0';
             }
             if (textEl) {
                 textEl.textContent = isTeacherOpen ? '학생 모드로 복귀' : '선생님 모드';
@@ -2330,6 +2332,16 @@ service cloud.firestore {
             pushStateToCloud(true);
         }
 
+        async function refreshFromCloudNow() {
+            if (!activeCloudSettings.firebaseConfig || !activeCloudSettings.firebaseConfig.projectId) {
+                showNotice('클라우드 DB 설정이 되어 있지 않습니다. 선생님 모드 [클라우드 DB 설정]을 확인해 주세요.');
+                return;
+            }
+            updateSyncBadge('최신 클라우드 데이터 불러오는 중...', true);
+            await initCloudSync();
+            showNotice('최신 클라우드 데이터와 동기화했습니다.');
+        }
+
         function exportBackupJson() {
             try {
                 const jsonText = JSON.stringify(appState);
@@ -2659,6 +2671,7 @@ service cloud.firestore {
             openCloudSettingsModal,
             saveCloudSettingsAndSync,
             forcePushStateToCloud,
+            refreshFromCloudNow,
             exportBackupJson,
             openRestoreBackupModal,
             copyClassShareLink,
@@ -2671,8 +2684,8 @@ service cloud.firestore {
 
         window.addEventListener('DOMContentLoaded', async () => {
             loadState();
-            renderAll();
             await initCloudSync();
+            renderAll();
             setInterval(() => {
                 const prevDay = appState.lastProcessedDay;
                 checkRealDayPass();

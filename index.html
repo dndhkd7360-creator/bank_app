@@ -2307,7 +2307,18 @@ service cloud.firestore {
             let parsedCfg = null;
             try {
                 const jsonMatch = rawCfg.match(/\{[\s\S]*\}/);
-                parsedCfg = JSON.parse(jsonMatch ? jsonMatch[0] : rawCfg);
+                const objectBody = jsonMatch ? jsonMatch[0] : rawCfg;
+                try {
+                    parsedCfg = JSON.parse(objectBody);
+                } catch (_) {
+                    // Firebase '구성' 복사본의 JS 객체 문법(apiKey: "...")을 안전하게 파싱
+                    const normalizedJson = objectBody
+                        .replace(/\/\/[^\n]*/g, '')
+                        .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
+                        .replace(/'/g, '"')
+                        .replace(/,\s*([}\]])/g, '$1');
+                    parsedCfg = JSON.parse(normalizedJson);
+                }
             } catch (_) {
                 return showNotice('JSON 형식이 올바르지 않습니다. 중괄호 { } 부분을 확인해 주세요.');
             }

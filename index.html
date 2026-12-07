@@ -830,6 +830,21 @@ service cloud.firestore {
         let isApplyingCloudSnapshot = false;
         let activeCloudSettings = { roomCode: 'our-class-bank', firebaseConfig: null };
 
+        // [자동 연동용 기본 설정]
+        // 새 기기/디벗에서 기본 주소로만 접속해도 자동 연결되도록 하려면
+        // 아래 DEFAULT_ROOM_CODE와 DEFAULT_FIREBASE_CONFIG에 선생님 값을 넣어 GitHub에 올리세요.
+        const DEFAULT_ROOM_CODE = 'our-class-bank';
+        const DEFAULT_FIREBASE_CONFIG = null;
+        // 예시:
+        // const DEFAULT_FIREBASE_CONFIG = {
+        //     apiKey: "AIzaSy...",
+        //     authDomain: "bank-app-9578a.firebaseapp.com",
+        //     projectId: "bank-app-9578a",
+        //     storageBucket: "bank-app-9578a.firebasestorage.app",
+        //     messagingSenderId: "183862970853",
+        //     appId: "1:183862970853:web:..."
+        // };
+
         function todayYMD(offsetDays = 0) {
             const d = new Date();
             d.setDate(d.getDate() + Number(offsetDays || 0));
@@ -889,15 +904,21 @@ service cloud.firestore {
         }
 
         function parseCloudSettingsFromUrlAndStorage() {
-            let loaded = { roomCode: 'our-class-bank', firebaseConfig: null };
+            let loaded = {
+                roomCode: (DEFAULT_ROOM_CODE || 'our-class-bank').trim() || 'our-class-bank',
+                firebaseConfig:
+                    DEFAULT_FIREBASE_CONFIG && typeof DEFAULT_FIREBASE_CONFIG === 'object'
+                        ? DEFAULT_FIREBASE_CONFIG
+                        : null
+            };
             try {
                 const rawLocal = localStorage.getItem(CLOUD_SETTINGS_KEY);
                 if (rawLocal) {
                     const parsed = JSON.parse(rawLocal);
                     if (parsed && typeof parsed === 'object') {
                         loaded = {
-                            roomCode: (parsed.roomCode || 'our-class-bank').trim() || 'our-class-bank',
-                            firebaseConfig: parsed.firebaseConfig || null
+                            roomCode: (parsed.roomCode || loaded.roomCode || 'our-class-bank').trim() || 'our-class-bank',
+                            firebaseConfig: parsed.firebaseConfig || loaded.firebaseConfig || null
                         };
                     }
                 }
@@ -911,8 +932,21 @@ service cloud.firestore {
                     loaded.roomCode = roomParam.trim();
                 }
                 if (cfgParam && cfgParam.trim()) {
-                    const decodedJson = decodeURIComponent(atob(cfgParam.trim()));
-                    const parsedCfg = JSON.parse(decodedJson);
+                    let parsedCfg = null;
+                    try {
+                        // UTF-8 Base64 직접 디코딩 시도
+                        const binaryStr = atob(cfgParam.trim());
+                        const bytes = new Uint8Array(binaryStr.length);
+                        for (let i = 0; i < binaryStr.length; i++) {
+                            bytes[i] = binaryStr.charCodeAt(i);
+                        }
+                        const decodedJson = new TextDecoder().decode(bytes);
+                        parsedCfg = JSON.parse(decodedJson);
+                    } catch (_) {
+                        // 기존 escape/encodeURIComponent 방식 호환 폴백
+                        const legacyJson = decodeURIComponent(escape(atob(decodeURIComponent(cfgParam.trim()))));
+                        parsedCfg = JSON.parse(legacyJson);
+                    }
                     if (parsedCfg && parsedCfg.apiKey && parsedCfg.projectId) {
                         loaded.firebaseConfig = parsedCfg;
                     }
@@ -923,7 +957,9 @@ service cloud.firestore {
                         loaded.firebaseConfig = envCfg;
                     }
                 }
-            } catch (_) {}
+            } catch (err) {
+                console.warn('URL 클라우드 설정 파싱 실패:', err);
+            }
 
             activeCloudSettings = loaded;
             try {
@@ -2312,15 +2348,20 @@ service cloud.firestore {
                     parsedCfg = JSON.parse(objectBody);
                 } catch (_) {
                     // Firebase '구성' 복사본의 JS 객체 문법(apiKey: "...")을 안전하게 파싱
-                    const normalizedJson = objectBody
-                        .replace(/\/\/[^\n]*/g, '')
-                        .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
+                    const cleanedLines = objectBody
+                        .split('\n')
+                        .map((line) => line.replace(/\/\/.*$/, '').trim())
+                        .filter(Boolean)
+                        .join('\n');
+                    const normalizedJson = cleanedLines
+                        .replace(/([{,\n]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
                         .replace(/'/g, '"')
                         .replace(/,\s*([}\]])/g, '$1');
                     parsedCfg = JSON.parse(normalizedJson);
                 }
-            } catch (_) {
-                return showNotice('JSON 형식이 올바르지 않습니다. 중괄호 { } 부분을 확인해 주세요.');
+            } catch (parseErr) {
+                console.error(parseErr);
+                return showNotice('설정을 읽지 못했습니다. const firebaseConfig = { ... } 부분을 복사해 붙여넣어 주세요.');
             }
 
             if (!parsedCfg || !parsedCfg.apiKey || !parsedCfg.projectId) {
@@ -2328,8 +2369,12 @@ service cloud.firestore {
             }
 
             activeCloudSettings = { roomCode, firebaseConfig: parsedCfg };
-            localStorage.setItem(CLOUD_SETTINGS_KEY, JSON.stringify(activeCloudSettings));
+            try {
+                localStorage.setItem(CLOUD_SETTINGS_KEY, JSON.stringify(activeCloudSettings));
+            } catch (_) {}
             closeModal('cloudSettingsModal');
+            updateSyncBadge(`클라우드 연결 중 (${roomCode})...`, true);
+            showNotice(`'${roomCode}' 방에 클라우드 연결을 시도하고 있습니다...`);
             await initCloudSync();
             await pushStateToCloud(true);
         }
@@ -2373,12 +2418,24 @@ service cloud.firestore {
         }
 
         function copyClassShareLink() {
-            const baseUrl = new URL(window.location.href);
-            baseUrl.searchParams.set('room', activeCloudSettings.roomCode || 'our-class-bank');
-            if (activeCloudSettings.firebaseConfig) {
-                const encodedFb = btoa(unescape(encodeURIComponent(JSON.stringify(activeCloudSettings.firebaseConfig))));
-                baseUrl.searchParams.set('fb', encodeURIComponent(encodedFb));
+            const currentSettings = parseCloudSettingsFromUrlAndStorage();
+            if (!currentSettings.firebaseConfig || !currentSettings.firebaseConfig.projectId) {
+                showNotice('먼저 [클라우드 DB 설정]에서 Firebase 설정을 저장한 뒤 복사해 주세요.');
+                return;
             }
+
+            const baseUrl = new URL(window.location.href);
+            baseUrl.searchParams.set('room', currentSettings.roomCode || 'our-class-bank');
+
+            const jsonStr = JSON.stringify(currentSettings.firebaseConfig);
+            const utf8Bytes = new TextEncoder().encode(jsonStr);
+            let binaryStr = '';
+            for (let i = 0; i < utf8Bytes.length; i++) {
+                binaryStr += String.fromCharCode(utf8Bytes[i]);
+            }
+            const encodedFb = btoa(binaryStr);
+            baseUrl.searchParams.set('fb', encodedFb);
+
             const shareUrl = baseUrl.toString();
             const temp = document.createElement('textarea');
             temp.value = shareUrl;
@@ -2386,7 +2443,7 @@ service cloud.firestore {
             temp.select();
             document.execCommand('copy');
             document.body.removeChild(temp);
-            showNotice('모든 기기 연동용 배포 링크가 복사되었습니다.');
+            showNotice('디벗·폰·PC 자동 연결용 배포 링크가 복사되었습니다! 이 링크로 접속해 주세요.');
         }
 
         function copyAllBankBackupData() {
@@ -2540,11 +2597,20 @@ service cloud.firestore {
                     let parsedFb = activeCloudSettings.firebaseConfig;
                     if (fbParam) {
                         try {
-                            parsedFb = JSON.parse(decodeURIComponent(atob(decodeURIComponent(fbParam))));
+                            const binaryStr = atob(decodeURIComponent(fbParam.trim()));
+                            const bytes = new Uint8Array(binaryStr.length);
+                            for (let i = 0; i < binaryStr.length; i++) {
+                                bytes[i] = binaryStr.charCodeAt(i);
+                            }
+                            parsedFb = JSON.parse(new TextDecoder().decode(bytes));
                         } catch (_) {
                             try {
-                                parsedFb = JSON.parse(decodeURIComponent(atob(fbParam)));
-                            } catch (_) {}
+                                parsedFb = JSON.parse(decodeURIComponent(atob(decodeURIComponent(fbParam))));
+                            } catch (__) {
+                                try {
+                                    parsedFb = JSON.parse(decodeURIComponent(atob(fbParam)));
+                                } catch (___) {}
+                            }
                         }
                     }
                     activeCloudSettings = {

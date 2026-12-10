@@ -906,9 +906,155 @@ service cloud.firestore {
             return todayYMD();
         }
 
+        // 잘못 지급된 만기 지급/출금 회차 정정 거래 내역을 정리하고 현재 상태 기준으로 재계산
+        function sanitizeErroneousSavingsTransactions() {
+            if (!appState || !Array.isArray(appState.transactions)) return false;
+
+            const badMemoPattern = /(출금 회차 정정|만기 지급 \(원금)/;
+            const badTxs = appState.transactions.filter((t) => badMemoPattern.test(String(t.memo || '')));
+            if (!badTxs.length) return false;
+
+            badTxs.forEach((t) => {
+                const stu = appState.students.find((s) => s.id === t.studentId);
+                if (!stu) return;
+                const amt = Number(t.amount || 0);
+                if (t.direction === 'in') {
+                    stu.balance = Math.max(0, Number(stu.balance || 0) - amt);
+                } else if (t.direction === 'out') {
+                    stu.balance = Number(stu.balance || 0) + amt;
+                }
+            });
+
+            appState.transactions = appState.transactions.filter((t) => !badMemoPattern.test(String(t.memo || '')));
+
+            // 잘못 만기 처리되었던 적금 계좌가 있다면 현재 날짜 기준 만기일 이전일 경우 진행 중으로 복구
+            const today = todayYMD();
+            if (Array.isArray(appState.savings)) {
+                appState.savings.forEach((sav) => {
+                    if (sav.status === 'matured' && sav.maturityDate && diffDaysYMD(sav.maturityDate, today) < 0) {
+                        sav.status = 'active';
+                    }
+                });
+            }
+
+            return true;
+        }
+
+        // 가입일 ~ (만기일 전일 또는 오늘)까지 일별 적금 자동 출금 기록을 정확히 생성 및 정렬
+        function rebuildInstallmentScheduleAndTransactions(sav) {
+            if (!sav || sav.type !== 'installment') return false;
+            const stu = appState.students.find((s) => s.id === sav.studentId);
+            if (!stu) return false;
+
+            const termMonths = Math.max(1, Number(sav.termMonths) || 12);
+            const joinDate = parseJoinedDateFromRecord(sav, termMonths);
+            sav.joinedDate = joinDate;
+
+            const today = todayYMD();
+            const rawMaturity = sav.maturityDate && /^\d{4}-\d{2}-\d{2}$/.test(String(sav.maturityDate))
+                ? String(sav.maturityDate)
+                : addDaysYMD(joinDate, termMonths * DAYS_PER_MONTH);
+            sav.maturityDate = rawMaturity;
+
+            // 출금 대상 마지막 날짜는 만기일 전일과 오늘 중 더 이른 날짜
+            const dayBeforeMaturity = addDaysYMD(rawMaturity, -1);
+            const endEligibleDate = diffDaysYMD(dayBeforeMaturity, today) <= 0 ? today : dayBeforeMaturity;
+
+            const totalDaysFromJoin = diffDaysYMD(joinDate, endEligibleDate);
+            if (totalDaysFromJoin < 0) {
+                sav.lastPaidDate = today;
+                return false;
+            }
+
+            const existingSavTxs = appState.transactions.filter(
+                (t) => t.studentId === stu.id && String(t.memo || '').startsWith(`${sav.productName}(`)
+            );
+
+            const perCycle = Number(sav.monthlyAmount || 0) > 0
+                ? Number(sav.monthlyAmount)
+                : (() => {
+                    const가입Tx = existingSavTxs.find((t) => String(t.memo || '').includes('가입'));
+                    if (가입Tx && Number(가입Tx.amount || 0) > 0) return Number(가입Tx.amount);
+                    const autoTx = existingSavTxs.find((t) => String(t.memo || '').includes('자동 출금') && Number(t.amount || 0) > 0);
+                    if (autoTx) return Number(autoTx.amount);
+                    return Math.max(100, Number(sav.principal || 10000));
+                })();
+            sav.monthlyAmount = perCycle;
+
+            // 기존 해당 적금 관련 거래내역을 제거한 뒤 가입일~오늘까지 1일 1회차 기준으로 재구성
+            const otherTxs = appState.transactions.filter(
+                (t) => !(t.studentId === stu.id && String(t.memo || '').startsWith(`${sav.productName}(`))
+            );
+
+            // 기존에 출금된 원금만큼 잔액을 되돌린 뒤 실제 회차 수만큼 다시 출금 반영
+            const previouslyDeducted = existingSavTxs
+                .filter((t) => t.direction === 'out' && Number(t.amount || 0) > 0)
+                .reduce((acc, t) => acc + Number(t.amount || 0), 0);
+            if (previouslyDeducted > 0) {
+                stu.balance = Number(stu.balance || 0) + previouslyDeducted;
+            }
+
+            const targetCycles = Math.min(termMonths, totalDaysFromJoin + 1);
+            let paidCycles = 0;
+            let principal = 0;
+            let missedCount = 0;
+            const rebuiltTxs = [];
+
+            for (let dayOffset = 0; dayOffset <= totalDaysFromJoin; dayOffset++) {
+                const stepDate = addDaysYMD(joinDate, dayOffset);
+                const stepTxTime = formatYmdToTxTime(stepDate, dayOffset === 0 ? '13:58' : '09:00');
+                const cycleNum = dayOffset + 1;
+
+                if (cycleNum <= termMonths) {
+                    if (Number(stu.balance || 0) >= perCycle) {
+                        stu.balance = Number(stu.balance || 0) - perCycle;
+                        paidCycles += 1;
+                        principal += perCycle;
+                        const memo = dayOffset === 0
+                            ? `${sav.productName}(${sav.termLabel || '1년'}, 만기 ${sav.maturityDate}) ${paidCycles}/${termMonths}회차 가입`
+                            : `${sav.productName}(${sav.termLabel || '1년'}) ${paidCycles}/${termMonths}회차 자동 출금`;
+                        rebuiltTxs.push({
+                            id: `tx_sav_${sav.id}_${stepDate}_${cycleNum}`,
+                            time: stepTxTime,
+                            studentId: stu.id,
+                            studentName: stu.name,
+                            direction: 'out',
+                            amount: perCycle,
+                            memo
+                        });
+                    } else {
+                        missedCount += 1;
+                        sav.maturityDate = addDaysYMD(sav.maturityDate, 1);
+                        rebuiltTxs.push({
+                            id: `tx_sav_${sav.id}_${stepDate}_miss`,
+                            time: stepTxTime,
+                            studentId: stu.id,
+                            studentName: stu.name,
+                            direction: 'out',
+                            amount: 0,
+                            memo: `${sav.productName} 납입 잔액 부족 → 만기일 +1일 연장 (${sav.maturityDate})`
+                        });
+                    }
+                }
+            }
+
+            sav.paidCycles = Math.max(1, paidCycles);
+            sav.principal = principal > 0 ? principal : perCycle;
+            sav.missedCount = missedCount;
+            sav.lastPaidDate = today;
+
+            // 날짜 오름차순으로 생성한 뒤 최신순(unshift 순서)으로 합쳐서 12/05(2/12), 12/06(3/12) ... 순서가 자연스럽게 보이도록 배치
+            const sortedRebuilt = rebuiltTxs.reverse();
+            appState.transactions = [...sortedRebuilt, ...otherTxs];
+
+            return true;
+        }
+
         // 기존 저장된 예·적금 데이터에 lastPaidDate / monthlyAmount / termMonths가 비어 있을 경우 보정
         function normalizeSavingsRecords() {
             if (!appState || !Array.isArray(appState.savings)) return;
+
+            sanitizeErroneousSavingsTransactions();
 
             appState.savings.forEach((sav) => {
                 const termMonths = Math.max(1, Number(sav.termMonths) || 12);
@@ -943,6 +1089,7 @@ service cloud.firestore {
                     if (!sav.principal || Number(sav.principal) <= 0) {
                         sav.principal = inferredMonthly * paidCycles;
                     }
+                    rebuildInstallmentScheduleAndTransactions(sav);
                 }
 
                 if (!sav.lastPaidDate) {

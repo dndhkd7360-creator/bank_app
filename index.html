@@ -873,9 +873,9 @@ service cloud.firestore {
         }
 
         function formatYmdToTxTime(ymd, fallbackTime = '09:00') {
-            const parts = String(ymd || '').split('-').map(Number);
-            if (parts.length < 3 || !parts[1] || !parts[2]) return nowShortTime();
-            return `${String(parts[1]).padStart(2, '0')}/${String(parts[2]).padStart(2, '0')} ${fallbackTime}`;
+            const match = String(ymd || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            if (!match) return nowShortTime();
+            return `${match[1]}/${match[2]}/${match[3]} ${fallbackTime}`;
         }
 
         function parseJoinedDateFromRecord(sav, termMonths) {
@@ -886,6 +886,14 @@ service cloud.firestore {
             }
 
             const joinedAtStr = String(sav.joinedAt || '').trim();
+            const ymdSlashMatch = joinedAtStr.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/);
+            if (ymdSlashMatch) {
+                const y = Number(ymdSlashMatch[1]);
+                const m = String(Number(ymdSlashMatch[2])).padStart(2, '0');
+                const d = String(Number(ymdSlashMatch[3])).padStart(2, '0');
+                return `${y}-${m}-${d}`;
+            }
+
             const mdMatch = joinedAtStr.match(/^(\d{1,2})\/(\d{1,2})/);
             if (mdMatch) {
                 const m = Number(mdMatch[1]);
@@ -973,8 +981,8 @@ service cloud.firestore {
             const perCycle = Number(sav.monthlyAmount || 0) > 0
                 ? Number(sav.monthlyAmount)
                 : (() => {
-                    const가입Tx = existingSavTxs.find((t) => String(t.memo || '').includes('가입'));
-                    if (가입Tx && Number(가입Tx.amount || 0) > 0) return Number(가입Tx.amount);
+                    const joinedTx = existingSavTxs.find((t) => String(t.memo || '').includes('가입'));
+                    if (joinedTx && Number(joinedTx.amount || 0) > 0) return Number(joinedTx.amount);
                     const autoTx = existingSavTxs.find((t) => String(t.memo || '').includes('자동 출금') && Number(t.amount || 0) > 0);
                     if (autoTx) return Number(autoTx.amount);
                     return Math.max(100, Number(sav.principal || 10000));
@@ -990,11 +998,13 @@ service cloud.firestore {
             const previouslyDeducted = existingSavTxs
                 .filter((t) => t.direction === 'out' && Number(t.amount || 0) > 0)
                 .reduce((acc, t) => acc + Number(t.amount || 0), 0);
-            if (previouslyDeducted > 0) {
-                stu.balance = Number(stu.balance || 0) + previouslyDeducted;
+            const refundBeforeRebuild = previouslyDeducted > 0
+                ? previouslyDeducted
+                : Math.max(0, Number(sav.principal || 0));
+            if (refundBeforeRebuild > 0) {
+                stu.balance = Number(stu.balance || 0) + refundBeforeRebuild;
             }
 
-            const targetCycles = Math.min(termMonths, totalDaysFromJoin + 1);
             let paidCycles = 0;
             let principal = 0;
             let missedCount = 0;
@@ -1043,7 +1053,7 @@ service cloud.firestore {
             sav.missedCount = missedCount;
             sav.lastPaidDate = today;
 
-            // 날짜 오름차순으로 생성한 뒤 최신순(unshift 순서)으로 합쳐서 12/05(2/12), 12/06(3/12) ... 순서가 자연스럽게 보이도록 배치
+            // 날짜 오름차순으로 생성한 뒤 최신순(unshift 순서)으로 합쳐서 날짜순 회차 기록이 자연스럽게 보이도록 배치
             const sortedRebuilt = rebuiltTxs.reverse();
             appState.transactions = [...sortedRebuilt, ...otherTxs];
 
@@ -1224,6 +1234,53 @@ service cloud.firestore {
             });
 
             return settledCount;
+        }
+
+        // 핵심 데이터 무결성 보정: 잔액 음수 방지, 중복/손상 레코드 정리, 만기일 유효성 확보
+        function ensureDataIntegrity() {
+            if (!appState || typeof appState !== 'object') {
+                appState = getInitialState();
+            }
+            if (!Array.isArray(appState.students) || appState.students.length === 0) {
+                appState.students = getInitialState().students;
+            }
+            appState.students.forEach((stu, idx) => {
+                if (!stu.id) stu.id = `stu_${idx + 1}`;
+                if (!stu.name) stu.name = `학생${idx + 1}`;
+                if (!stu.accountNo) stu.accountNo = `1004-52-${String(idx + 1).padStart(4, '0')}`;
+                if (!stu.pin) stu.pin = '1111';
+                const numBal = Number(stu.balance);
+                stu.balance = Number.isFinite(numBal) && numBal >= 0 ? Math.floor(numBal) : 0;
+            });
+
+            if (!Array.isArray(appState.stocks) || appState.stocks.length === 0) {
+                appState.stocks = getInitialState().stocks;
+            }
+            appState.stocks.forEach((stk, idx) => {
+                if (!stk.id) stk.id = `stk_${idx + 1}`;
+                const numPrice = Number(stk.price);
+                stk.price = Number.isFinite(numPrice) && numPrice >= 500 ? Math.round(numPrice) : 5000;
+                const numRate = Number(stk.changeRate);
+                stk.changeRate = Number.isFinite(numRate) ? numRate : 0;
+            });
+
+            if (!Array.isArray(appState.transactions)) {
+                appState.transactions = [];
+            }
+            if (!Array.isArray(appState.savings)) {
+                appState.savings = [];
+            }
+            if (!appState.teacherPin || String(appState.teacherPin).trim().length < 4) {
+                appState.teacherPin = '1234';
+            }
+
+            // 로그인된 학생 ID가 명단에 없으면 초기화
+            if (appState.loggedInStudentId && !appState.students.some((s) => s.id === appState.loggedInStudentId)) {
+                appState.loggedInStudentId = null;
+            }
+
+            ensureStockCostBasis();
+            normalizeSavingsRecords();
         }
 
         function formatWon(n) {
@@ -1418,6 +1475,7 @@ service cloud.firestore {
                         };
                         ensureStockCostBasis();
                         normalizeSavingsRecords();
+                        ensureDataIntegrity();
                         localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
                         if (Array.isArray(appState.students) && appState.students.length > 0) {
                             localStorage.setItem(ROSTER_BACKUP_KEY, JSON.stringify(appState.students));
@@ -1673,8 +1731,7 @@ service cloud.firestore {
                             stocks: Array.isArray(parsed.stocks) && parsed.stocks.length > 0 ? parsed.stocks : init.stocks,
                             transactions: Array.isArray(parsed.transactions) ? parsed.transactions : []
                         };
-                        ensureStockCostBasis();
-                        normalizeSavingsRecords();
+                        ensureDataIntegrity();
                         saveState(false);
                         return;
                     }
@@ -1691,8 +1748,7 @@ service cloud.firestore {
                         stocks: Array.isArray(legacy.stocks) && legacy.stocks.length > 0 ? legacy.stocks : init.stocks,
                         transactions: Array.isArray(legacy.transactions) ? legacy.transactions : []
                     };
-                    ensureStockCostBasis();
-                    normalizeSavingsRecords();
+                    ensureDataIntegrity();
                     saveState(false);
                     return;
                 }
@@ -1702,14 +1758,12 @@ service cloud.firestore {
                     ...init,
                     students: rosterBackup || init.students
                 };
-                ensureStockCostBasis();
-                normalizeSavingsRecords();
+                ensureDataIntegrity();
                 saveState(false);
             } catch (err) {
                 console.error(err);
                 appState = init;
-                ensureStockCostBasis();
-                normalizeSavingsRecords();
+                ensureDataIntegrity();
             }
         }
 
@@ -2896,11 +2950,15 @@ service cloud.firestore {
             localStorage.removeItem(STORAGE_KEY);
             localStorage.removeItem(ROSTER_BACKUP_KEY);
             appState = getInitialState();
-            ensureStockCostBasis();
-            normalizeSavingsRecords();
+            ensureDataIntegrity();
             saveState(true);
             closeModal('resetConfirmModal');
-            renderAll();
+            const teacherView = document.getElementById('teacherView');
+            if (teacherView && !teacherView.classList.contains('hidden')) {
+                renderTeacherView();
+            } else {
+                renderAll();
+            }
             showNotice('전체 데이터가 초기화되었습니다.');
         }
 
@@ -3061,6 +3119,7 @@ service cloud.firestore {
 
         function renderAll() {
             if (!appState) return;
+            ensureDataIntegrity();
             checkRealDayPass();
             const teacherView = document.getElementById('teacherView');
             if (teacherView && !teacherView.classList.contains('hidden')) {

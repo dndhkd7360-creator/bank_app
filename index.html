@@ -887,10 +887,10 @@ service cloud.firestore {
             if (mdMatch) {
                 const m = Number(mdMatch[1]);
                 const d = Number(mdMatch[2]);
+                const matParts = String(sav.maturityDate || '').split('-').map(Number);
                 const now = new Date();
-                let year = now.getFullYear();
+                let year = matParts[0] || now.getFullYear();
                 const candidate = new Date(year, m - 1, d);
-                // 만약 12월 가입 후 해가 바뀌어 1월에 접속한 경우 전년도로 보정
                 if (candidate - now > 30 * MS_PER_DAY) {
                     year -= 1;
                 }
@@ -900,6 +900,184 @@ service cloud.firestore {
                 return addDaysYMD(sav.maturityDate, -termMonths);
             }
             return todayYMD();
+        }
+// ... existing code ... -->
+        // 기존 저장된 예·적금 데이터에 lastPaidDate / monthlyAmount / termMonths가 비어 있을 경우 보정
+        function normalizeSavingsRecords() {
+            if (!appState || !Array.isArray(appState.savings)) return;
+            appState.savings.forEach((sav) => {
+                const termMonths = Number(sav.termMonths) || 12;
+                sav.termMonths = termMonths;
+                if (!sav.termLabel) {
+                    sav.termLabel = termMonths === 12 ? '1년' : `${termMonths}개월`;
+                }
+                // 정기적금 판별: type이 'installment'이거나 상품명에 '적금'이 포함된 경우 적금으로 통일
+                const isInstallment =
+                    sav.type === 'installment' ||
+                    String(sav.productName || '').includes('적금');
+                if (isInstallment) {
+                    sav.type = 'installment';
+                }
+
+                const paidCycles = Math.max(1, Number(sav.paidCycles || 1));
+                sav.paidCycles = paidCycles;
+                const parsedJoin = parseJoinedDateFromRecord(sav, termMonths);
+                let effectiveJoin = parsedJoin;
+
+                // 만기일(예: 2026-12-15)과 기간(예: 12개월=12일)이 있을 때 가입일 역산(예: 12/04)
+                if (sav.maturityDate && /^\d{4}-\d{2}-\d{2}$/.test(String(sav.maturityDate))) {
+                    const derivedJoin = addDaysYMD(sav.maturityDate, -termMonths);
+                    if (!effectiveJoin || diffDaysYMD(derivedJoin, effectiveJoin) > 0) {
+                        effectiveJoin = derivedJoin;
+                    }
+                }
+                sav.joinedDate = effectiveJoin;
+
+                if (sav.type === 'installment') {
+                    // 가입일 당일(1회차)부터 현재까지 경과한 일수(최소 1일) 기준으로 1회차 납입 금액 추정
+                    const elapsedSinceJoin = Math.max(1, diffDaysYMD(effectiveJoin, todayYMD()) + 1);
+                    const maxCyclesByDate = Math.min(termMonths, elapsedSinceJoin);
+                    const inferredMonthly = Number(sav.monthlyAmount || 0) > 0
+                        ? Number(sav.monthlyAmount)
+                        : Math.max(100, Math.round(Number(sav.principal || 0) / Math.max(1, paidCycles)));
+                    sav.monthlyAmount = inferredMonthly;
+
+                    // 기존 데이터가 1회차 금액만 원금(principal)으로 들고 있는 경우 현재까지 누적 회차 금액으로 보정
+                    if (paidCycles === 1 && maxCyclesByDate > 1 && Number(sav.principal || 0) <= inferredMonthly) {
+                        sav.principal = inferredMonthly * maxCyclesByDate;
+                        sav.paidCycles = maxCyclesByDate;
+                    } else if (!sav.principal || Number(sav.principal) <= 0) {
+                        sav.principal = inferredMonthly * sav.paidCycles;
+                    }
+                }
+
+                const currentPaidCycles = Math.max(1, Number(sav.paidCycles || 1));
+                if (!sav.lastPaidDate) {
+                    // 이미 반영된 납입회차(currentPaidCycles - 1일 경과분) 다음 날부터 소급 출금되도록 기준일 설정
+                    const offsetFromJoin = Math.max(0, (currentPaidCycles - 1) + Number(sav.missedCount || 0));
+                    sav.lastPaidDate = addDaysYMD(effectiveJoin, offsetFromJoin);
+                } else if (diffDaysYMD(sav.lastPaidDate, effectiveJoin) > 0) {
+                    sav.lastPaidDate = effectiveJoin;
+                }
+            });
+        }
+// ... existing code ... -->
+        // 실제 달력 날짜 기준으로 각 적금의 lastPaidDate ~ 오늘까지 미처리된 일수만큼 매일 자동 납입 실행
+        function checkRealDayPass() {
+            if (!appState) return;
+            normalizeSavingsRecords();
+            const today = todayYMD();
+            let changed = false;
+
+            // 1. 각 적금 계좌별로 lastPaidDate부터 오늘까지 지난 일수만큼 날짜별 거래 기록과 함께 소급 출금 실행
+            appState.savings.forEach((sav) => {
+                if (sav.status !== 'active' || sav.type !== 'installment') return;
+                const lastPaid = sav.lastPaidDate || today;
+                const missedDays = diffDaysYMD(lastPaid, today);
+                if (missedDays > 0) {
+                    for (let d = 1; d <= missedDays; d++) {
+                        if (sav.status !== 'active') break;
+                        const stepDate = addDaysYMD(lastPaid, d);
+                        const stepTxTime = formatYmdToTxTime(stepDate, '09:00');
+                        if (processSingleInstallmentCycle(sav, stepDate, stepTxTime)) {
+                            changed = true;
+                        }
+                    }
+                }
+            });
+
+            // 2. 만기 도래 예·적금 자동 지급 확인
+            if (autoSettleMaturedSavings(today) > 0) {
+                changed = true;
+            }
+
+            // 3. lastProcessedDay 기준으로 전체 일일 주기(보통예금 이자 등) 확인
+            const last = appState.lastProcessedDay || today;
+            if (today !== last) {
+                const diff = Math.max(0, diffDaysYMD(last, today));
+                if (diff > 0) {
+                    processRealDays(diff, { skipInstallments: true });
+                    changed = true;
+                }
+                appState.lastProcessedDay = today;
+                changed = true;
+            }
+
+            if (changed) {
+                saveState(true);
+            }
+        }
+
+        function processSingleInstallmentCycle(sav, stepDate, stepTxTime) {
+            if (!sav || sav.status !== 'active' || sav.type !== 'installment') return false;
+            const stu = appState.students.find((s) => s.id === sav.studentId);
+            const termMonths = Number(sav.termMonths) || 12;
+            const currentPaid = Number(sav.paidCycles || 0);
+
+            if (currentPaid >= termMonths) {
+                sav.lastPaidDate = stepDate;
+                return true;
+            }
+
+            const payAmt = Number(sav.monthlyAmount || 0);
+            if (payAmt <= 0) {
+                sav.lastPaidDate = stepDate;
+                return false;
+            }
+
+            if (stu && Number(stu.balance || 0) >= payAmt) {
+                stu.balance = Number(stu.balance || 0) - payAmt;
+                sav.principal = Number(sav.principal || 0) + payAmt;
+                sav.paidCycles = currentPaid + 1;
+                sav.lastPaidDate = stepDate;
+                addTx(
+                    stu.id,
+                    stu.name,
+                    'out',
+                    payAmt,
+                    `${sav.productName}(${sav.termLabel || '1년'}) ${sav.paidCycles}/${termMonths}회차 자동 출금`,
+                    stepTxTime
+                );
+                return true;
+            }
+
+            sav.missedCount = Number(sav.missedCount || 0) + 1;
+            sav.maturityDate = addDaysYMD(sav.maturityDate || todayYMD(), 1);
+            sav.lastPaidDate = stepDate;
+            if (stu) {
+                addTx(
+                    stu.id,
+                    stu.name,
+                    'out',
+                    0,
+                    `${sav.productName} 납입 잔액 부족 → 만기일 +1일 연장 (${sav.maturityDate})`,
+                    stepTxTime
+                );
+            }
+            return true;
+        }
+
+        function autoSettleMaturedSavings(referenceDate) {
+            if (!appState || !Array.isArray(appState.savings)) return 0;
+            const ref = referenceDate || todayYMD();
+            let settledCount = 0;
+
+            appState.savings.forEach((sav) => {
+                if (sav.status !== 'active') return;
+                const termMonths = Number(sav.termMonths) || 12;
+                const paidCycles = Number(sav.paidCycles || 0);
+                const matDate = sav.maturityDate || '';
+                const reachedMaturityDate = Boolean(matDate && diffDaysYMD(matDate, ref) >= 0);
+                const completedInstallmentCycles = sav.type === 'installment' && paidCycles >= termMonths;
+
+                if (reachedMaturityDate || completedInstallmentCycles) {
+                    if (settleOneSavings(sav.id, formatYmdToTxTime(ref, '12:00'))) {
+                        settledCount++;
+                    }
+                }
+            });
+
+            return settledCount;
         }
 
         function formatWon(n) {
@@ -1175,45 +1353,7 @@ service cloud.firestore {
                         missedCount: 0,
                         joinedDate: today,
                         lastPaidDate: today,
-                        joinedAt: '12/04 13:58',
-                        maturityDate: todayYMD(12),
-                        status: 'active'
-                    },
-                    {
-                        id: 'sav_2',
-                        studentId: 'stu_2',
-                        studentName: '이할미',
-                        type: 'installment',
-                        productName: '꿈나무 정기적금',
-                        rate: 0.03,
-                        termMonths: 12,
-                        termLabel: '1년',
-                        monthlyAmount: 8000,
-                        principal: 8000,
-                        paidCycles: 1,
-                        missedCount: 0,
-                        joinedDate: today,
-                        lastPaidDate: today,
-                        joinedAt: '12/04 13:58',
-                        maturityDate: todayYMD(12),
-                        status: 'active'
-                    },
-                    {
-                        id: 'sav_3',
-                        studentId: 'stu_3',
-                        studentName: 'T1',
-                        type: 'installment',
-                        productName: '꿈나무 정기적금',
-                        rate: 0.03,
-                        termMonths: 12,
-                        termLabel: '1년',
-                        monthlyAmount: 30000,
-                        principal: 30000,
-                        paidCycles: 1,
-                        missedCount: 0,
-                        joinedDate: today,
-                        lastPaidDate: today,
-                        joinedAt: '12/04 13:59',
+                        joinedAt: `${today.slice(5).replace('-', '/')} 13:58`,
                         maturityDate: todayYMD(12),
                         status: 'active'
                     }
@@ -1228,35 +1368,6 @@ service cloud.firestore {
                 stockNews: '우리반 증권시장이 개장했습니다! 5개 대표 기업의 주가를 확인해 보세요.',
                 transactions: []
             };
-        }
-
-        // 기존 저장된 예·적금 데이터에 lastPaidDate / monthlyAmount / termMonths가 비어 있을 경우 보정
-        function normalizeSavingsRecords() {
-            if (!appState || !Array.isArray(appState.savings)) return;
-            appState.savings.forEach((sav) => {
-                const termMonths = Number(sav.termMonths) || 12;
-                sav.termMonths = termMonths;
-                if (!sav.termLabel) {
-                    sav.termLabel = termMonths === 12 ? '1년' : `${termMonths}개월`;
-                }
-                const paidCycles = Math.max(1, Number(sav.paidCycles || 1));
-                sav.paidCycles = paidCycles;
-                if (sav.type === 'installment') {
-                    const inferredMonthly = Number(sav.monthlyAmount || 0) > 0
-                        ? Number(sav.monthlyAmount)
-                        : Math.max(100, Math.round(Number(sav.principal || 0) / paidCycles));
-                    sav.monthlyAmount = inferredMonthly;
-                    if (!sav.principal || Number(sav.principal) <= 0) {
-                        sav.principal = inferredMonthly * paidCycles;
-                    }
-                }
-                sav.joinedDate = parseJoinedDateFromRecord(sav, termMonths);
-                if (!sav.lastPaidDate) {
-                    // 가입일 + (납입회차 - 1 + 미납횟수)일을 마지막 처리일로 설정하여 가입일 다음 날부터 오늘까지 소급 반영되도록 함
-                    const offsetFromJoin = Math.max(0, (paidCycles - 1) + Number(sav.missedCount || 0));
-                    sav.lastPaidDate = addDaysYMD(sav.joinedDate, offsetFromJoin);
-                }
-            });
         }
 
         function ensureStockCostBasis() {
@@ -1296,7 +1407,7 @@ service cloud.firestore {
                 if (!rawBackup) return null;
                 const list = JSON.parse(rawBackup);
                 return Array.isArray(list) && list.length > 0 ? list : null;
-            } catch (err) {
+            } catch (_) {
                 return null;
             }
         }
@@ -1486,9 +1597,8 @@ service cloud.firestore {
                     showNotice(`브라우저 저장소에서 ${roster.length}명 학생 명단을 복구했습니다!`);
                     return;
                 }
-                showNotice('이 브라우저 저장소에서 이전 학생 자료를 찾지 못했습니다. (다른 기기/브라우저에 저장됐거나 전체 초기화됐을 수 있습니다.)');
-            } catch (err) {
-                console.error(err);
+                showNotice('이 브라우저 저장소에서 이전 학생 자료를 찾지 못했습니다.');
+            } catch (_) {
                 showNotice('저장소 스캔 중 오류가 발생했습니다.');
             }
         }
@@ -1508,90 +1618,24 @@ service cloud.firestore {
             }
         }
 
-        // 단일 적금 1회차(현실 1일 = 1개월) 자동 출금 처리
-        function processSingleInstallmentCycle(sav, newPaidDate, customTxTime = null) {
-            if (!sav || sav.status !== 'active' || sav.type !== 'installment') return false;
-            const stu = appState.students.find((s) => s.id === sav.studentId);
-            if (!stu) return false;
-
-            const termMonths = Number(sav.termMonths) || 12;
-            const currentCycles = Number(sav.paidCycles || 1);
-            if (currentCycles >= termMonths) {
-                if (newPaidDate) sav.lastPaidDate = newPaidDate;
-                return false;
-            }
-
-            const payAmt = Number(sav.monthlyAmount || 0);
-            if (payAmt <= 0) return false;
-
-            const txTime = customTxTime || (newPaidDate ? formatYmdToTxTime(newPaidDate, '09:00') : nowShortTime());
-
-            if (Number(stu.balance || 0) >= payAmt) {
-                stu.balance = Number(stu.balance || 0) - payAmt;
-                sav.principal = Number(sav.principal || 0) + payAmt;
-                sav.paidCycles = currentCycles + 1;
-                if (newPaidDate) sav.lastPaidDate = newPaidDate;
-                addTx(
-                    stu.id,
-                    stu.name,
-                    'out',
-                    payAmt,
-                    `${sav.productName}(${sav.termLabel || '1년'}) ${sav.paidCycles}/${termMonths}회차 자동 출금`,
-                    txTime
-                );
-            } else {
-                sav.missedCount = Number(sav.missedCount || 0) + 1;
-                sav.maturityDate = addDaysYMD(sav.maturityDate || todayYMD(), 1);
-                if (newPaidDate) sav.lastPaidDate = newPaidDate;
-                addTx(
-                    stu.id,
-                    stu.name,
-                    'out',
-                    0,
-                    `${sav.productName} 잔액 부족 미납 → 만기일 +1일 연장 (${sav.maturityDate})`,
-                    txTime
-                );
-            }
-            return true;
-        }
-
-        // 만기 도래(만기일 경과 또는 약정 회차 납입 완료) 예·적금 자동 만기 지급
-        function autoSettleMaturedSavings(referenceYmd) {
-            const refDate = referenceYmd || todayYMD();
-            let settledCount = 0;
-
-            appState.savings.forEach((sav) => {
-                if (sav.status !== 'active') return;
-                const termMonths = Number(sav.termMonths) || 12;
-                const isInstallmentCompleted =
-                    sav.type === 'installment' && Number(sav.paidCycles || 1) >= termMonths;
-                const isMaturityDateReached =
-                    sav.maturityDate && diffDaysYMD(sav.maturityDate, refDate) >= 0;
-
-                if (isInstallmentCompleted || isMaturityDateReached) {
-                    if (settleOneSavings(sav.id)) {
-                        settledCount++;
-                    }
-                }
-            });
-
-            return settledCount;
-        }
-
-        // 하루(한 달) 경과 처리: 시뮬레이션 버튼 또는 일자 경과 시 실행
-        function processRealDays(dayCount, isManualSimulation = false) {
+        function processRealDays(dayCount, options = {}) {
             const days = Math.max(0, Math.floor(Number(dayCount || 0)));
             if (days <= 0) return;
+            normalizeSavingsRecords();
 
             for (let i = 0; i < days; i++) {
-                // 각 활성 적금의 다음 납입일 기준으로 1회차(1개월)씩 자동 출금
-                appState.savings.forEach((sav) => {
-                    if (sav.status !== 'active' || sav.type !== 'installment') return;
-                    const nextDate = addDaysYMD(sav.lastPaidDate || todayYMD(), 1);
-                    processSingleInstallmentCycle(sav, nextDate);
-                });
+                const simDate = addDaysYMD(appState.lastProcessedDay || todayYMD(), i + 1);
+                const simTxTime = formatYmdToTxTime(simDate, '09:00');
 
-                // 보통예금 이자: 현실 12일(1년)마다 자동 지급
+                if (!options.skipInstallments) {
+                    appState.savings.forEach((sav) => {
+                        if (sav.status !== 'active' || sav.type !== 'installment') return;
+                        processSingleInstallmentCycle(sav, simDate, simTxTime);
+                    });
+                }
+
+                autoSettleMaturedSavings(simDate);
+
                 appState.demandInterestDayCounter = Number(appState.demandInterestDayCounter || 0) + 1;
                 if (appState.demandInterestDayCounter >= DAYS_PER_YEAR) {
                     appState.demandInterestDayCounter = 0;
@@ -1599,82 +1643,12 @@ service cloud.firestore {
                         const interest = Math.round(Number(stu.balance || 0) * 0.01);
                         if (interest > 0) {
                             stu.balance += interest;
-                            addTx(stu.id, stu.name, 'in', interest, '보통예금 연 1% 이자 자동 지급 (1년·현실 12일 주기)');
+                            addTx(stu.id, stu.name, 'in', interest, '보통예금 연 1% 이자 자동 지급 (1년·현실 12일 주기)', simTxTime);
                         }
                     });
                 }
-
-                // 테스트 시뮬레이션에서는 날짜를 직접 미래로 바꾸지 않고 회차/만기 여부 기준으로 만기 체크
-                if (isManualSimulation) {
-                    appState.savings.forEach((sav) => {
-                        if (sav.status !== 'active') return;
-                        const termMonths = Number(sav.termMonths) || 12;
-                        if (sav.type === 'installment' && Number(sav.paidCycles || 1) >= termMonths) {
-                            settleOneSavings(sav.id);
-                        }
-                    });
-                }
-            }
-
-            if (!isManualSimulation) {
-                autoSettleMaturedSavings(todayYMD());
             }
             saveState(true);
-        }
-
-        // 실제 달력 날짜 기준으로 각 적금의 lastPaidDate ~ 오늘까지 미처리된 일수만큼 매일 자동 납입 실행
-        function checkRealDayPass() {
-            if (!appState) return;
-            normalizeSavingsRecords();
-            const today = todayYMD();
-            let changed = false;
-
-            // 1. 각 적금 계좌별로 lastPaidDate부터 오늘까지 지난 일수만큼 날짜별 거래 기록과 함께 소급 출금 실행
-            appState.savings.forEach((sav) => {
-                if (sav.status !== 'active' || sav.type !== 'installment') return;
-                const lastPaid = sav.lastPaidDate || today;
-                const missedDays = diffDaysYMD(lastPaid, today);
-                if (missedDays > 0) {
-                    for (let d = 1; d <= missedDays; d++) {
-                        if (sav.status !== 'active') break;
-                        const stepDate = addDaysYMD(lastPaid, d);
-                        const stepTxTime = formatYmdToTxTime(stepDate, '09:00');
-                        if (processSingleInstallmentCycle(sav, stepDate, stepTxTime)) {
-                            changed = true;
-                        }
-                    }
-                }
-            });
-
-            // 2. 만기 도래 예·적금 자동 지급 확인
-            if (autoSettleMaturedSavings(today) > 0) {
-                changed = true;
-            }
-
-            // 3. 보통예금(입출금통장) 12일 주기 자동 이자 체크
-            const last = appState.lastProcessedDay || today;
-            const globalDiff = Math.max(0, diffDaysYMD(last, today));
-            if (globalDiff > 0) {
-                for (let i = 0; i < globalDiff; i++) {
-                    appState.demandInterestDayCounter = Number(appState.demandInterestDayCounter || 0) + 1;
-                    if (appState.demandInterestDayCounter >= DAYS_PER_YEAR) {
-                        appState.demandInterestDayCounter = 0;
-                        appState.students.forEach((stu) => {
-                            const interest = Math.round(Number(stu.balance || 0) * 0.01);
-                            if (interest > 0) {
-                                stu.balance += interest;
-                                addTx(stu.id, stu.name, 'in', interest, '보통예금 연 1% 이자 자동 지급 (1년·현실 12일 주기)');
-                            }
-                        });
-                    }
-                }
-                appState.lastProcessedDay = today;
-                changed = true;
-            }
-
-            if (changed) {
-                saveState(true);
-            }
         }
 
         function formatShortAccountCode(accountNo, fallbackIndex = 0) {
@@ -1821,7 +1795,7 @@ service cloud.firestore {
                         <div class="py-2.5 flex items-center justify-between gap-2 text-xs">
                             <div class="min-w-0">
                                 <p class="font-bold text-slate-800 truncate">${t.memo}</p>
-                                <p class="text-[10px] text-slate-400">${t.time}</p>
+                                <p class="text-[10px] text-slate-400">${t.time || nowShortTime()}</p>
                             </div>
                             <span class="font-black shrink-0 ${isIn ? 'text-emerald-600' : 'text-rose-600'}">
                                 ${isIn ? '+' : '-'}${formatWon(t.amount)}
@@ -1832,37 +1806,43 @@ service cloud.firestore {
                 .join('');
         }
 
-        // 만기 시 받을 예상 이자 및 만기 총 수령액 계산
+        function calculateExpectedSavingsInterest(sav) {
+            const principal = Number(sav.principal || 0);
+            const rate = Number(sav.rate || (sav.type === 'deposit' ? 0.028 : 0.03));
+            const months = Number(sav.termMonths) || 12;
+            return sav.type === 'deposit'
+                ? Math.round(principal * rate * (months / 12))
+                : Math.round(principal * rate * ((months + 1) / 24));
+        }
+
         function getSavingsMaturitySummary(sav) {
             const currentPrincipal = Number(sav.principal || 0);
             const rate = Number(sav.rate || (sav.type === 'deposit' ? 0.028 : 0.03));
             const months = Number(sav.termMonths) || 12;
+            const paidCycles = Math.max(1, Number(sav.paidCycles || 1));
 
             if (sav.type === 'deposit') {
                 const interest = Math.round(currentPrincipal * rate * (months / 12));
                 return {
                     currentPrincipal,
-                    expectedFinalPrincipal: currentPrincipal,
-                    expectedInterest: interest,
-                    expectedTotalPayout: currentPrincipal + interest
-                };
-            } else {
-                const monthly = Number(sav.monthlyAmount || currentPrincipal);
-                const paidCycles = Math.max(1, Number(sav.paidCycles || 1));
-                const remainingCycles = Math.max(0, months - paidCycles);
-                const expectedFinalPrincipal = currentPrincipal + monthly * remainingCycles;
-                const interest = Math.round(monthly * rate * ((months * (months + 1)) / 24));
-                return {
-                    currentPrincipal,
-                    expectedFinalPrincipal,
-                    expectedInterest: interest,
-                    expectedTotalPayout: expectedFinalPrincipal + interest
+                    maturityPrincipal: currentPrincipal,
+                    interest,
+                    totalpayout: currentPrincipal + interest
                 };
             }
-        }
 
-        function calculateExpectedSavingsInterest(sav) {
-            return getSavingsMaturitySummary(sav).expectedInterest;
+            const perCycle = Number(sav.monthlyAmount || 0) > 0
+                ? Number(sav.monthlyAmount)
+                : Math.round(currentPrincipal / paidCycles);
+            const remainingCycles = Math.max(0, months - paidCycles);
+            const maturityPrincipal = currentPrincipal + perCycle * remainingCycles;
+            const interest = Math.round(maturityPrincipal * rate * ((months + 1) / 24));
+            return {
+                currentPrincipal,
+                maturityPrincipal,
+                interest,
+                totalpayout: maturityPrincipal + interest
+            };
         }
 
         function renderStudentView() {
@@ -1900,42 +1880,40 @@ service cloud.firestore {
                     savList.innerHTML = mySav
                         .map((s) => {
                             const summary = getSavingsMaturitySummary(s);
-                            const termMonths = Number(s.termMonths) || 12;
+                            const months = Number(s.termMonths) || 12;
                             const paidCycles = Math.max(1, Number(s.paidCycles || 1));
-                            const isInstallment = s.type === 'installment';
-                            const progressText = isInstallment
-                                ? `납입 ${paidCycles}/${termMonths}회 · 매일 ${formatWon(s.monthlyAmount)}`
-                                : `일시 예치 완료`;
-
+                            const perCycle = Number(s.monthlyAmount || summary.currentPrincipal);
+                            const statusText =
+                                s.type === 'installment'
+                                    ? `${paidCycles}/${months}회차 납입 · 매일 ${formatWon(perCycle)}`
+                                    : '일시 예치 완료';
                             return `
-                                <div class="bg-white/95 rounded-xl px-3.5 py-3 border border-amber-200/80 space-y-2 text-xs shadow-2xs">
+                                <div class="bg-white/95 rounded-2xl p-3.5 border border-amber-200/80 space-y-2.5 text-xs shadow-2xs">
                                     <div class="flex items-center justify-between gap-2">
                                         <div class="min-w-0">
-                                            <span class="font-extrabold text-slate-800">${s.productName}</span>
-                                            <span class="text-[10px] text-amber-700 font-bold ml-1">[${s.termLabel || '1년'}]</span>
+                                            <span class="font-extrabold text-slate-900 text-sm">${s.productName}</span>
+                                            <span class="text-[11px] text-amber-700 font-bold ml-1">[${s.termLabel || '1년'}]</span>
                                         </div>
                                         <div class="flex items-center gap-2 shrink-0">
                                             <span class="font-black text-amber-800 text-sm">${formatWon(summary.currentPrincipal)}</span>
-                                            <button type="button" onclick="openCancelSavingsModal('${s.id}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[10px] font-extrabold transition">중도해지</button>
+                                            <button type="button" onclick="openCancelSavingsModal('${s.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-extrabold transition">중도해지</button>
                                         </div>
                                     </div>
-
-                                    <div class="grid grid-cols-2 gap-1.5 bg-amber-50/60 rounded-lg px-2.5 py-2 text-[11px] border border-amber-100">
+                                    <div class="bg-amber-50/70 rounded-xl px-3 py-2 grid grid-cols-2 gap-2 text-[11px]">
                                         <div>
-                                            <span class="text-slate-500 block text-[10px]">현재 납입 현황</span>
-                                            <strong class="text-slate-800 font-bold">${formatWon(summary.currentPrincipal)}</strong>
-                                            <span class="text-[10px] text-slate-500 block">${progressText}</span>
+                                            <span class="text-slate-500 block">현재 납입 현황</span>
+                                            <strong class="text-slate-900 font-extrabold">${formatWon(summary.currentPrincipal)}</strong>
+                                            <span class="text-slate-500 block text-[10px]">${statusText}</span>
                                         </div>
                                         <div class="text-right">
-                                            <span class="text-slate-500 block text-[10px]">만기 예정일</span>
-                                            <strong class="text-slate-800 font-bold">${s.maturityDate}</strong>
-                                            <span class="text-[10px] text-emerald-700 font-bold block">받을 금액 ${formatWon(summary.expectedTotalPayout)}</span>
+                                            <span class="text-slate-500 block">만기 예정일</span>
+                                            <strong class="text-slate-900 font-extrabold">${s.maturityDate}</strong>
+                                            <span class="text-emerald-700 font-bold block text-[10px]">받을 금액 ${formatWon(summary.totalpayout)}</span>
                                         </div>
                                     </div>
-
                                     <div class="flex items-center justify-between text-[10px] text-slate-500 pt-0.5">
-                                        <span>만기 원금 ${formatWon(summary.expectedFinalPrincipal)} + 이자 <strong class="text-emerald-600">+${formatWon(summary.expectedInterest)}</strong></span>
-                                        ${s.missedCount > 0 ? `<span class="text-rose-600 font-bold">미납 ${s.missedCount}회 (+${s.missedCount}일 연장)</span>` : `<span class="text-slate-400">중도해지 시 원금만 환급</span>`}
+                                        <span>만기 원금 ${formatWon(summary.maturityPrincipal)} + 이자 <strong class="text-emerald-600">+${formatWon(summary.interest)}</strong></span>
+                                        <span class="text-rose-600 font-semibold">중도해지 시 원금만 환급</span>
                                     </div>
                                 </div>
                             `;
@@ -1986,10 +1964,9 @@ service cloud.firestore {
             const sav = appState.savings.find((s) => s.id === savId && s.status === 'active');
             if (!sav) return;
             pendingCancelSavingsId = savId;
-            const summary = getSavingsMaturitySummary(sav);
             const descEl = document.getElementById('cancelSavingsDesc');
             if (descEl) {
-                descEl.innerHTML = `${sav.productName} (${sav.termLabel || '1년'})을 중도해지하면 <strong>만기 이자(${formatWon(summary.expectedInterest)})는 지급되지 않고</strong>, 지금까지 납입한 원금 <strong>${formatWon(sav.principal)}</strong>만 입출금통장으로 돌아옵니다.`;
+                descEl.textContent = `${sav.productName} (${sav.termLabel || '1년'})을 중도해지하면 만기 이자는 지급되지 않고, 지금까지 납입한 원금 ${formatWon(sav.principal)}만 입출금통장으로 환급됩니다.`;
             }
             openModal('cancelSavingsModal');
         }
@@ -2006,11 +1983,11 @@ service cloud.firestore {
             sav.status = 'cancelled';
             if (stu && refundPrincipal > 0) {
                 stu.balance = Number(stu.balance || 0) + refundPrincipal;
-                addTx(stu.id, stu.name, 'in', refundPrincipal, `${sav.productName} 중도해지 원금만 환급 (이자 미지급)`);
+                addTx(stu.id, stu.name, 'in', refundPrincipal, `${sav.productName} 중도해지 원금 환급 (이자 미지급)`);
             }
             saveState(true);
             renderAll();
-            showNotice(`${sav.productName} 중도해지 완료! 이자 없이 원금 ${formatWon(refundPrincipal)}만 환급되었습니다.`);
+            showNotice(`${sav.productName} 중도해지가 완료되어 원금 ${formatWon(refundPrincipal)}이 환급되었습니다. (이자 미지급)`);
         }
 
         function copyAccountNumber() {
@@ -2124,7 +2101,7 @@ service cloud.firestore {
             if (amtLbl) {
                 amtLbl.textContent = isDep
                     ? '예치할 금액 (원)'
-                    : '매일(한 달) 자동 저축할 금액 (원) · 현실 1일마다 자동 출금';
+                    : '저축할 금액 (원) · 하루(한 달)마다 자동 출금';
             }
 
             const rateEl = document.getElementById('savingsRateDisplay');
@@ -2145,16 +2122,16 @@ service cloud.firestore {
             const rate = isDep ? 0.028 : 0.03;
             const months = Number(selectedSavingsTermMonths) || 12;
 
-            const totalPrincipal = isDep ? amt : amt * months;
+            const maturityPrincipal = isDep ? amt : amt * months;
             const interest = isDep
-                ? Math.round(amt * rate * (months / 12))
-                : Math.round(amt * rate * ((months * (months + 1)) / 24));
+                ? Math.round(maturityPrincipal * rate * (months / 12))
+                : Math.round(maturityPrincipal * rate * ((months + 1) / 24));
 
             const estEl = document.getElementById('savingsExpectedInterest');
             if (estEl) estEl.textContent = `+${formatWon(interest)}`;
 
             const totEl = document.getElementById('savingsExpectedTotal');
-            if (totEl) totEl.textContent = formatWon(totalPrincipal + interest);
+            if (totEl) totEl.textContent = formatWon(maturityPrincipal + interest);
         }
 
         function executeSubscribeSavings() {
@@ -2171,7 +2148,7 @@ service cloud.firestore {
             const months = Number(selectedSavingsTermMonths) || 12;
             const termLabel = months === 12 ? '1년' : `${months}개월`;
             const today = todayYMD();
-            const maturityDate = todayYMD(months * DAYS_PER_MONTH);
+            const maturityDate = addDaysYMD(today, months * DAYS_PER_MONTH);
 
             stu.balance -= amt;
             appState.savings.unshift({
@@ -2200,8 +2177,8 @@ service cloud.firestore {
                 'out',
                 amt,
                 isDep
-                    ? `${productName} (${termLabel}, 만기 ${maturityDate}) 가입`
-                    : `${productName} (${termLabel}, 만기 ${maturityDate}) 1/${months}회차 납입`
+                    ? `${productName} (${termLabel}, 만기 ${maturityDate}) 예치`
+                    : `${productName} (${termLabel}, 만기 ${maturityDate}) 1/${months}회차 가입`
             );
             saveState(true);
             closeModal('savingsModal');
@@ -2359,12 +2336,13 @@ service cloud.firestore {
         }
 
         function simulateOneRealDay() {
-            processRealDays(1, true);
+            appState.lastProcessedDay = addDaysYMD(appState.lastProcessedDay || todayYMD(), -1);
+            checkRealDayPass();
             renderTeacherView();
-            showNotice('현실 1일(적금 1개월 주기) 경과 처리를 실행했습니다. 거래 기록에서 확인해 보세요.');
+            showNotice('하루(한 달) 경과 처리를 실행했습니다. 적금 자동 출금 및 거래 기록을 확인해 보세요.');
         }
 
-        function settleOneSavings(savId) {
+        function settleOneSavings(savId, customTime = null) {
             const sav = appState.savings.find((s) => s.id === savId);
             if (!sav || sav.status !== 'active') return false;
             const stu = appState.students.find((s) => s.id === sav.studentId);
@@ -2379,7 +2357,8 @@ service cloud.firestore {
                 sav.studentName,
                 'in',
                 total,
-                `${sav.productName}(${sav.termLabel || '1년'}) 만기 지급 (원금 ${formatWon(principal)} + 이자 ${formatWon(interest)})`
+                `${sav.productName}(${sav.termLabel || '1년'}) 만기 지급 (원금 ${formatWon(principal)} + 이자 ${formatWon(interest)})`,
+                customTime
             );
             return true;
         }
@@ -2517,7 +2496,7 @@ service cloud.firestore {
                                     <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">진행 중</span>
                                 </div>
                                 <div class="text-[11px] text-slate-500">
-                                    누적 원금 <strong>${formatWon(s.principal)}</strong> (${s.paidCycles || 1}/${s.termMonths || 12}회차) · 가입일시: ${s.joinedAt} · 만기일: <strong>${s.maturityDate}</strong>
+                                    원금 <strong>${formatWon(s.principal)}</strong> · 가입일: ${s.joinedDate || s.joinedAt} · 만기일: <strong>${s.maturityDate}</strong>
                                     ${s.missedCount > 0 ? `<span class="text-rose-600 font-bold"> (미납 ${s.missedCount}회)</span>` : ''}
                                 </div>
                                 <div class="flex items-center justify-between gap-2 pt-1">
@@ -2662,7 +2641,7 @@ service cloud.firestore {
                 document.execCommand('copy');
                 document.body.removeChild(temp);
                 showNotice('학급 전체 백업 데이터가 클립보드에 복사되었습니다.');
-            } catch (err) {
+            } catch (_) {
                 showNotice('백업 데이터 복사에 실패했습니다.');
             }
         }
@@ -2710,7 +2689,7 @@ service cloud.firestore {
                 document.execCommand('copy');
                 document.body.removeChild(temp);
                 showNotice('학생 명단·비번·잔액 등 전체 백업 코드가 복사되었습니다.');
-            } catch (err) {
+            } catch (_) {
                 showNotice('백업 코드 복사에 실패했습니다.');
             }
         }
@@ -2744,7 +2723,7 @@ service cloud.firestore {
                 closeModal('restoreDataModal');
                 renderTeacherView();
                 showNotice(`${appState.students.length}명 학생 데이터가 복원되었습니다.`);
-            } catch (err) {
+            } catch (_) {
                 showNotice('백업 코드를 읽을 수 없습니다. 복붙이 누락됐는지 확인해 주세요.');
             }
         }
@@ -2908,7 +2887,7 @@ service cloud.firestore {
                         return;
                     }
                 }
-            } catch (err) {
+            } catch (_) {
                 const directNames = link
                     .split(/[\n,]+/)
                     .map((s) => s.trim())
@@ -3020,8 +2999,11 @@ service cloud.firestore {
             await initCloudSync();
             renderAll();
             setInterval(() => {
+                const prevDay = appState.lastProcessedDay;
                 checkRealDayPass();
-                renderAll();
+                if (prevDay !== appState.lastProcessedDay) {
+                    renderAll();
+                }
             }, 60 * 1000);
         });
     </script>

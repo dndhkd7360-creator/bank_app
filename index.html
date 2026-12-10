@@ -878,6 +878,71 @@ service cloud.firestore {
             return `${match[1]}/${match[2]}/${match[3]} ${fallbackTime}`;
         }
 
+        // 거래 내역 시간 문자열을 비교 가능한 타임스탬프로 변환 (최신순/과거순 정렬용)
+        function parseTxTimeToTimestamp(tx, fallbackIndex = 0) {
+            const raw = String(tx?.time || '').trim();
+
+            // 1) YYYY/MM/DD HH:mm 형식
+            let m = raw.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2})$/);
+            if (m) {
+                const dt = new Date(
+                    Number(m[1]),
+                    Number(m[2]) - 1,
+                    Number(m[3]),
+                    Number(m[4]),
+                    Number(m[5]),
+                    0
+                );
+                if (!Number.isNaN(dt.getTime())) return dt.getTime();
+            }
+
+            // 2) MM/DD HH:mm 형식 (현재 연도 기준)
+            m = raw.match(/^(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2})$/);
+            if (m) {
+                const now = new Date();
+                let year = now.getFullYear();
+                const dt = new Date(
+                    year,
+                    Number(m[1]) - 1,
+                    Number(m[2]),
+                    Number(m[3]),
+                    Number(m[4]),
+                    0
+                );
+                if (dt - now > 30 * MS_PER_DAY) {
+                    year -= 1;
+                    dt.setFullYear(year);
+                }
+                if (!Number.isNaN(dt.getTime())) return dt.getTime();
+            }
+
+            // 3) tx_타임스탬프 ID에서 시각 추출
+            const idMatch = String(tx?.id || '').match(/^tx_(\d{10,})/);
+            if (idMatch) {
+                return Number(idMatch[1]);
+            }
+
+            return Date.now() - fallbackIndex * 1000;
+        }
+
+        // 거래 내역 배열을 시간 순서(기본: 최신순, asc=true면 오래된순)로 정렬
+        function sortTransactionsByTime(transactions, ascending = false) {
+            if (!Array.isArray(transactions)) return [];
+            return transactions
+                .map((tx, idx) => ({
+                    tx,
+                    idx,
+                    ts: parseTxTimeToTimestamp(tx, idx)
+                }))
+                .sort((a, b) => {
+                    if (a.ts !== b.ts) {
+                        return ascending ? a.ts - b.ts : b.ts - a.ts;
+                    }
+                    return ascending ? b.idx - a.idx : a.idx - b.idx;
+                })
+                .map((item) => item.tx);
+        }
+
         function parseJoinedDateFromRecord(sav, termMonths) {
             const months = Math.max(1, Number(termMonths) || 12);
 
@@ -1976,12 +2041,15 @@ service cloud.firestore {
             const listEl = document.getElementById('transactionList');
             if (!listEl) return;
 
-            const logs = appState.transactions.filter((t) => {
-                if (t.studentId !== stu.id) return false;
-                if (currentFilter === 'in') return t.direction === 'in';
-                if (currentFilter === 'out') return t.direction === 'out';
-                return true;
-            });
+            const logs = sortTransactionsByTime(
+                appState.transactions.filter((t) => {
+                    if (t.studentId !== stu.id) return false;
+                    if (currentFilter === 'in') return t.direction === 'in';
+                    if (currentFilter === 'out') return t.direction === 'out';
+                    return true;
+                }),
+                false
+            );
 
             if (!logs.length) {
                 listEl.innerHTML = `<p class="text-center text-xs text-slate-400 py-8">거래 내역이 없습니다.</p>`;
@@ -2736,7 +2804,8 @@ service cloud.firestore {
                 if (!appState.transactions.length) {
                     allTxEl.innerHTML = `<p class="text-center text-xs text-slate-400 py-6">기록된 거래가 없습니다.</p>`;
                 } else {
-                    allTxEl.innerHTML = appState.transactions
+                    const sortedAllTxs = sortTransactionsByTime(appState.transactions, false);
+                    allTxEl.innerHTML = sortedAllTxs
                         .map(
                             (t) => `
                             <div class="py-2 flex items-center justify-between text-xs gap-2">

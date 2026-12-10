@@ -880,24 +880,9 @@ service cloud.firestore {
 
         function parseJoinedDateFromRecord(sav, termMonths) {
             const months = Math.max(1, Number(termMonths) || 12);
-            const matStr = sav.maturityDate && /^\d{4}-\d{2}-\d{2}$/.test(String(sav.maturityDate))
-                ? String(sav.maturityDate)
-                : '';
 
             if (sav.joinedDate && /^\d{4}-\d{2}-\d{2}$/.test(String(sav.joinedDate))) {
-                const explicitJoin = String(sav.joinedDate);
-                if (matStr) {
-                    const expectedJoinFromMat = addDaysYMD(matStr, -(months * DAYS_PER_MONTH));
-                    // 기존에 잘못 역산되어 저장된 joinedDate가 만기일 기준 가입일보다 앞서면 보정
-                    if (diffDaysYMD(explicitJoin, expectedJoinFromMat) > 0) {
-                        return expectedJoinFromMat;
-                    }
-                }
-                return explicitJoin;
-            }
-
-            if (matStr) {
-                return addDaysYMD(matStr, -(months * DAYS_PER_MONTH));
+                return String(sav.joinedDate);
             }
 
             const joinedAtStr = String(sav.joinedAt || '').trim();
@@ -914,13 +899,16 @@ service cloud.firestore {
                 return `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
             }
 
+            if (sav.maturityDate && /^\d{4}-\d{2}-\d{2}$/.test(String(sav.maturityDate))) {
+                return addDaysYMD(String(sav.maturityDate), -(months * DAYS_PER_MONTH));
+            }
+
             return todayYMD();
         }
 
         // 기존 저장된 예·적금 데이터에 lastPaidDate / monthlyAmount / termMonths가 비어 있을 경우 보정
         function normalizeSavingsRecords() {
             if (!appState || !Array.isArray(appState.savings)) return;
-            const today = todayYMD();
 
             appState.savings.forEach((sav) => {
                 const termMonths = Math.max(1, Number(sav.termMonths) || 12);
@@ -937,14 +925,7 @@ service cloud.firestore {
                     sav.type = 'installment';
                 }
 
-                const parsedJoin = parseJoinedDateFromRecord(sav, termMonths);
-                let effectiveJoin = parsedJoin;
-                if (sav.maturityDate && /^\d{4}-\d{2}-\d{2}$/.test(String(sav.maturityDate))) {
-                    const derivedJoin = addDaysYMD(sav.maturityDate, -(termMonths * DAYS_PER_MONTH));
-                    if (!effectiveJoin || diffDaysYMD(effectiveJoin, derivedJoin) > 0) {
-                        effectiveJoin = derivedJoin;
-                    }
-                }
+                const effectiveJoin = parseJoinedDateFromRecord(sav, termMonths);
                 sav.joinedDate = effectiveJoin;
 
                 if (!sav.maturityDate || !/^\d{4}-\d{2}-\d{2}$/.test(String(sav.maturityDate))) {
@@ -952,62 +933,21 @@ service cloud.firestore {
                 }
 
                 const paidCycles = Math.max(1, Number(sav.paidCycles || 1));
+                sav.paidCycles = paidCycles;
 
                 if (sav.type === 'installment') {
-                    // 가입일 당일(1회차)부터 만기일 전날(termMonths일째)까지만 납입 대상
-                    const maxTotalDays = termMonths * DAYS_PER_MONTH;
-                    const daysSinceJoin = diffDaysYMD(effectiveJoin, today);
-                    const elapsedDays = Math.max(0, Math.min(maxTotalDays - 1, daysSinceJoin));
-                    const expectedCyclesByDate = Math.min(termMonths, Math.max(1, elapsedDays + 1));
-
                     const inferredMonthly = Number(sav.monthlyAmount || 0) > 0
                         ? Number(sav.monthlyAmount)
                         : Math.max(100, Math.round(Number(sav.principal || 0) / paidCycles));
                     sav.monthlyAmount = inferredMonthly;
-
-                    // 과거 과다 적립/역산 오류로 회차가 실제 경과일보다 커진 경우 실제 경과일 기준 회차로 동기화
-                    if (paidCycles > expectedCyclesByDate) {
-                        const stu = appState.students.find((s) => s.id === sav.studentId);
-                        const prevPrincipal = Number(sav.principal || inferredMonthly * paidCycles);
-                        const correctedPrincipal = inferredMonthly * expectedCyclesByDate;
-                        const overPaid = Math.max(0, prevPrincipal - correctedPrincipal);
-
-                        sav.paidCycles = expectedCyclesByDate;
-                        sav.principal = correctedPrincipal;
-                        if (overPaid > 0 && stu) {
-                            stu.balance = Number(stu.balance || 0) + overPaid;
-                            addTx(
-                                stu.id,
-                                stu.name,
-                                'in',
-                                overPaid,
-                                `${sav.productName}(${sav.termLabel}) 가입·만기일 기준 출금 회차 정정 환급 (${expectedCyclesByDate}/${termMonths}회차)`
-                            );
-                        }
-                        if (sav.status === 'matured' && diffDaysYMD(sav.maturityDate, today) < 0 && expectedCyclesByDate < termMonths) {
-                            sav.status = 'active';
-                        }
-                    } else {
-                        sav.paidCycles = paidCycles;
-                        if (!sav.principal || Number(sav.principal) <= 0) {
-                            sav.principal = inferredMonthly * sav.paidCycles;
-                        }
+                    if (!sav.principal || Number(sav.principal) <= 0) {
+                        sav.principal = inferredMonthly * paidCycles;
                     }
-                } else {
-                    sav.paidCycles = paidCycles;
                 }
 
-                const currentPaidCycles = Math.max(1, Number(sav.paidCycles || 1));
-                const coveredDaysFromJoin = Math.max(0, (currentPaidCycles - 1) + Number(sav.missedCount || 0));
-                const expectedLastPaidDate = addDaysYMD(effectiveJoin, coveredDaysFromJoin);
-
                 if (!sav.lastPaidDate) {
-                    sav.lastPaidDate = expectedLastPaidDate;
-                } else if (diffDaysYMD(expectedLastPaidDate, sav.lastPaidDate) > 0) {
-                    // lastPaidDate가 실제 반영된 회차보다 앞서 있어서 중간 날짜 소급 출금을 건너뛴 경우 보정
-                    sav.lastPaidDate = expectedLastPaidDate;
-                } else if (diffDaysYMD(sav.lastPaidDate, effectiveJoin) > 0) {
-                    sav.lastPaidDate = effectiveJoin;
+                    const coveredDaysFromJoin = Math.max(0, (paidCycles - 1) + Number(sav.missedCount || 0));
+                    sav.lastPaidDate = addDaysYMD(effectiveJoin, coveredDaysFromJoin);
                 }
             });
         }
@@ -1128,10 +1068,8 @@ service cloud.firestore {
             appState.savings.forEach((sav) => {
                 if (sav.status !== 'active') return;
                 const matDate = sav.maturityDate || '';
-                const reachedMaturityDate = Boolean(matDate && diffDaysYMD(matDate, ref) >= 0);
-
-                // 만기일 도래 시에만 만기 정산(단, 만기일이 없는 레거시 데이터는 납입회차 완료 시 정산)
-                if (reachedMaturityDate || (!matDate && sav.type === 'installment' && Number(sav.paidCycles || 0) >= (Number(sav.termMonths) || 12))) {
+                // 명시된 만기일(maturityDate)이 오늘 이상일 때만 만기 지급 처리
+                if (matDate && diffDaysYMD(matDate, ref) >= 0) {
                     if (settleOneSavings(sav.id, formatYmdToTxTime(ref, '12:00'))) {
                         settledCount++;
                     }

@@ -118,9 +118,13 @@
                             <input type="password" id="studentLoginPinInput" inputmode="numeric" maxlength="6" placeholder="••••" onkeydown="if(event.key==='Enter') handleStudentLogin()" class="w-full text-center tracking-widest text-xl font-black border border-slate-200 rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500">
                         </div>
 
+                        <div id="pinConfirmGroup" class="hidden">
+                            <label for="pinConfirm" class="block text-xs font-bold text-slate-600 mb-1">새 비밀번호 한 번 더 입력</label>
+                            <input type="password" id="pinConfirm" autocomplete="new-password" inputmode="numeric" maxlength="4" placeholder="••••" onkeydown="if(event.key==='Enter') handleStudentLogin()" class="w-full text-center tracking-widest text-xl font-black border border-slate-200 rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
                         <button type="button" onclick="handleStudentLogin()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl text-sm shadow-md transition active:scale-98 flex items-center justify-center gap-1.5">
                             <i data-lucide="log-in" class="w-4 h-4"></i>
-                            <span>내 통장 열기 (로그인)</span>
+                            <span id="loginAction">내 통장 열기 (로그인)</span>
                         </button>
                     </div>
                     <div class="pt-2 border-t border-slate-100 space-y-1.5">
@@ -243,6 +247,24 @@
 
                     <div id="transactionList" class="divide-y divide-slate-100 max-h-[320px] overflow-y-auto pr-1"></div>
                 </div>
+
+                <section id="studentPrices" aria-labelledby="studentPricesTitle" class="rounded-xl border border-emerald-100 bg-emerald-50 p-3.5">
+                    <h3 id="studentPricesTitle" class="mb-2.5 text-sm font-bold text-emerald-950">모의 주가</h3>
+                    <table class="w-full text-xs text-slate-800">
+                        <thead class="border-b border-emerald-200 text-slate-600">
+                            <tr>
+                                <th scope="col" class="pb-2 text-left font-semibold">종목</th>
+                                <th scope="col" class="pb-2 pl-2 text-right font-semibold">현재 주가</th>
+                                <th scope="col" class="pb-2 pl-2 text-right font-semibold">등락률</th>
+                            </tr>
+                        </thead>
+                        <tbody id="studentPriceRows" class="divide-y divide-emerald-100"></tbody>
+                    </table>
+                </section>
+                <section aria-labelledby="studentNewsTitle" class="rounded-xl border border-slate-800 bg-black p-3.5 text-slate-100">
+                    <h3 id="studentNewsTitle" class="mb-2 text-sm font-bold text-white">종목별 뉴스</h3>
+                    <div id="studentNews" aria-live="polite" class="divide-y divide-slate-800"></div>
+                </section>
             </div>
 
             <!-- 선생님(관리자) 모드 화면 -->
@@ -404,16 +426,22 @@
                     <div class="bg-slate-900 text-white p-3.5 rounded-xl space-y-2.5">
                         <div class="flex items-center justify-between">
                             <span class="text-xs font-bold text-emerald-400 flex items-center gap-1">
-                                <i data-lucide="globe" class="w-3.5 h-3.5"></i> 실제 한국 증시(KOSPI) 시세 연동
+                                <i data-lucide="globe" class="w-3.5 h-3.5"></i> 실제 종목별 등락률 입력
                             </span>
-                            <span class="text-[10px] text-slate-400">실제 등락률(%) 비례 반영</span>
+                            <span id="realStockRatesStatus" aria-live="polite" class="text-[10px] text-slate-400">종목별 등락률 반영</span>
                         </div>
-                        <button type="button" id="fetchRealKospiBtn" onclick="syncRealKoreanStockMarket()" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-3 rounded-lg text-xs flex items-center justify-center gap-1.5 transition active:scale-98">
-                            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> 오늘의 실제 한국 증시 등락률 불러오기
+                        <button type="button" id="companyRateEntryBtn" onclick="openCompanyRateEntry()" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-3 rounded-lg text-xs flex items-center justify-center gap-1.5 transition active:scale-98">
+                            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> 오늘의 종목별 등락률 확인·입력
                         </button>
+                        <section id="companyRateEntry" hidden aria-labelledby="companyRateDate" class="space-y-2 rounded-lg border border-slate-700 p-2.5">
+                            <h4 id="companyRateDate" class="text-xs font-bold text-slate-200">반영일</h4>
+                            <p class="text-[11px] leading-relaxed text-slate-300">시세 링크에서 오늘의 등락률을 확인해 % 기호 없이 입력하세요. 빈칸은 건너뛰고, 같은 종목은 하루에 한 번만 반영합니다.</p>
+                            <div id="companyRateRows"></div>
+                            <button type="button" onclick="saveCompanyRateEntry()" class="w-full rounded-lg bg-blue-600 px-2.5 py-2 text-xs font-bold text-white hover:bg-blue-500">입력한 종목만 반영</button>
+                        </section>
                         <div class="flex items-center gap-1.5 pt-1 border-t border-slate-700/80">
-                            <input type="number" id="manualKospiRateInput" step="0.1" placeholder="코스피 등락률 직접입력 (예: 1.8 또는 -1.2)" class="flex-1 bg-slate-800 border border-slate-700 text-white placeholder-slate-400 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none focus:ring-1 focus:ring-emerald-400">
-                            <button type="button" onclick="applyManualKospiRate()" class="shrink-0 bg-slate-700 hover:bg-slate-600 text-slate-100 font-bold px-2.5 py-1.5 rounded-lg text-[11px] transition">
+                            <input type="number" id="manualStockRateInput" step="0.1" placeholder="등락률 직접입력 (예: 1.8 또는 -1.2)" class="flex-1 bg-slate-800 border border-slate-700 text-white placeholder-slate-400 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none focus:ring-1 focus:ring-emerald-400">
+                            <button type="button" onclick="applyManualStockRate()" class="shrink-0 bg-slate-700 hover:bg-slate-600 text-slate-100 font-bold px-2.5 py-1.5 rounded-lg text-[11px] transition">
                                 일괄 반영
                             </button>
                         </div>
@@ -422,16 +450,19 @@
                     <div class="grid grid-cols-2 gap-2">
                         <div>
                             <label class="block text-xs font-semibold text-slate-600 mb-1">대상 종목</label>
-                            <select id="adminStockTarget" class="w-full border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"></select>
+                            <select id="adminStockTarget" onchange="renderRealStockRates()" class="w-full border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"></select>
                         </div>
                         <div>
                             <label class="block text-xs font-semibold text-slate-600 mb-1">등락률 (%)</label>
-                            <select id="adminStockChangeRate" class="w-full border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                            <select id="adminStockChangeRate" onchange="this.dataset.edited=1" class="w-full border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                <option id="realStockRateChoice" value="actual" hidden disabled>실제 등락률</option>
                                 <option value="20">📈 +20% (초대박 호재)</option>
+                                <option value="15">📈 +15% (호재 상승)</option>
                                 <option value="10" selected>📈 +10% (호재 상승)</option>
                                 <option value="5">📈 +5% (소폭 상승)</option>
                                 <option value="-5">📉 -5% (소폭 하락)</option>
                                 <option value="-10">📉 -10% (악재 하락)</option>
+                                <option value="-15">📉 -15% (악재 하락)</option>
                                 <option value="-20">📉 -20% (충격 급락)</option>
                             </select>
                         </div>
@@ -452,6 +483,23 @@
                     <button onclick="executeStockMarketUpdate()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs shadow-xs transition active:scale-98">
                         뉴스 발표 및 주가 반영하기
                     </button>
+                    <section id="teacherPrices" aria-labelledby="teacherPricesTitle" class="rounded-xl border border-emerald-100 bg-emerald-50 p-3.5">
+                        <h3 id="teacherPricesTitle" class="mb-2.5 text-sm font-bold text-emerald-950">모의 주가</h3>
+                        <table class="w-full text-xs text-slate-800">
+                            <thead class="border-b border-emerald-200 text-slate-600">
+                                <tr>
+                                    <th scope="col" class="pb-2 text-left font-semibold">종목</th>
+                                    <th scope="col" class="pb-2 pl-2 text-right font-semibold">현재 주가</th>
+                                    <th scope="col" class="pb-2 pl-2 text-right font-semibold">등락률</th>
+                                </tr>
+                            </thead>
+                            <tbody id="teacherPriceRows" class="divide-y divide-emerald-100"></tbody>
+                        </table>
+                    </section>
+                    <section aria-labelledby="teacherNewsTitle" class="rounded-xl border border-slate-800 bg-black p-3.5 text-slate-100">
+                        <h3 id="teacherNewsTitle" class="mb-2 text-sm font-bold text-white">종목별 뉴스</h3>
+                        <div id="teacherNews" aria-live="polite" class="divide-y divide-slate-800"></div>
+                    </section>
                 </div>
 
                 <!-- 전체 학생 계좌 현황판 -->
@@ -615,7 +663,7 @@
                 <div class="flex items-center justify-between">
                     <div>
                         <h3 class="text-lg font-extrabold text-slate-800">우리반 모의 증권거래소</h3>
-                        <p id="stockNewsBanner" class="text-xs text-slate-500">경제 뉴스를 읽고 유망한 기업에 투자해 보세요!</p>
+                        <a href="#exchangeNewsTitle" class="text-xs font-semibold text-blue-700 underline underline-offset-2" onclick="event.preventDefault(); document.getElementById('exchangeNewsTitle').focus();">종목별 뉴스 보기 ↓</a>
                     </div>
                     <button onclick="closeModal('stockModal')" class="p-1.5 rounded-full hover:bg-slate-100 text-slate-500">
                         <i data-lucide="x" class="w-5 h-5"></i>
@@ -627,7 +675,14 @@
                     <span id="stockAvailableBalance" class="font-black text-emerald-700">0원</span>
                 </div>
 
-                <div id="stockMarketCards" class="space-y-2.5"></div>
+                <section aria-labelledby="exchangePricesTitle" class="space-y-2.5">
+                    <h4 id="exchangePricesTitle" class="text-sm font-bold text-emerald-950">모의 주가와 거래</h4>
+                    <div id="stockMarketCards" class="space-y-2.5"></div>
+                </section>
+                <section aria-labelledby="exchangeNewsTitle" class="rounded-xl border border-slate-800 bg-black p-3.5 text-slate-100">
+                    <h4 id="exchangeNewsTitle" tabindex="-1" class="mb-2 text-sm font-bold text-white">종목별 뉴스</h4>
+                    <div id="exchangeNews" aria-live="polite" class="divide-y divide-slate-800"></div>
+                </section>
             </div>
         </div>
 
@@ -815,9 +870,32 @@ service cloud.firestore {
     </div>
 
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        let firebaseModules;
+        let getDoc, runTransaction;
+
+        function firebaseSdk() {
+            firebaseModules ??= Promise.all([
+                import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"),
+                import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"),
+                import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js")
+            ]).then(modules => Object.assign({}, ...modules)).catch(err => {
+                firebaseModules = null;
+                throw err;
+            });
+            return firebaseModules;
+        }
+
+        async function withConnectionTimeout(promise) {
+            let timer;
+            try {
+                return await Promise.race([
+                    promise,
+                    new Promise((_, reject) => {
+                        timer = setTimeout(() => reject(Error('클라우드 연결 시간이 초과됐어요.')), 10000);
+                    })
+                ]);
+            } finally { clearTimeout(timer); }
+        }
 
         const STORAGE_KEY = 'smart_class_bank_v2_state';
         const ROSTER_BACKUP_KEY = 'smart_class_bank_roster_backup';
@@ -836,7 +914,50 @@ service cloud.firestore {
         let cloudDb = null;
         let cloudDocRef = null;
         let cloudUnsubscribe = null;
-        let isApplyingCloudSnapshot = false;
+        let cloudSession = null;
+        let localRevision = null;
+        function revision() {
+            return crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+        }
+
+        function acceptState(state, cache = true) {
+            const id = appState?.loggedInStudentId;
+            const before = appState?.students.find(s => s.id === id);
+            const after = state.students.find(s => s.id === id);
+            const keep = after?.pin && before?.pin === after.pin && before.pinVersion === after.pinVersion;
+            appState = { ...getInitialState(), ...state, loggedInStudentId: keep ? id : null };
+            if (!keep) {
+                for (const modal of ['stockModal','savingsModal','transferModal','cancelSavingsModal']) closeModal(modal);
+            }
+            ensureDataIntegrity();
+            if (cache) {
+                try { persistLocal(); }
+                catch (err) { console.warn('브라우저 캐시 저장 실패', err); }
+            } else {
+                localRevision = state.revision || null;
+            }
+            renderAll();
+            if (keep && !document.getElementById('stockModal').classList.contains('hidden')) openStockModal();
+        }
+
+        function persistLocal() {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+            localRevision = appState.revision || null;
+            try { localStorage.setItem(ROSTER_BACKUP_KEY, JSON.stringify(appState.students)); }
+            catch (err) { console.warn(err); }
+        }
+
+        window.addEventListener('storage', event => {
+            if (event.key !== STORAGE_KEY || cloudSession || !appState) return;
+            try {
+                const latest = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+                if (Array.isArray(latest?.students) && (latest.revision || null) !== localRevision) {
+                    acceptState(latest, false);
+                }
+            } catch (err) {
+                console.warn('다른 탭의 저장 데이터를 읽지 못했어요.', err);
+            }
+        });
         let activeCloudSettings = { roomCode: 'our-class-bank', firebaseConfig: null };
 
         // [자동 연동용 기본 설정]
@@ -845,7 +966,7 @@ service cloud.firestore {
 
         function todayYMD(offsetDays = 0) {
             const d = new Date();
-            d.setDate(d.getDate() + Number(offsetDays || 0));
+            d.setDate(d.getDate() + Number(offsetDays || 0) + Number(appState?.simulationDays || 0));
             const y = d.getFullYear();
             const m = String(d.getMonth() + 1).padStart(2, '0');
             const day = String(d.getDate()).padStart(2, '0');
@@ -864,7 +985,7 @@ service cloud.firestore {
             const p2 = (toYmd || todayYMD()).split('-').map(Number);
             const d1 = new Date(p1[0], (p1[1] || 1) - 1, p1[2] || 1);
             const d2 = new Date(p2[0], (p2[1] || 1) - 1, p2[2] || 1);
-            return Math.floor((d2 - d1) / MS_PER_DAY);
+            return Math.round((d2 - d1) / MS_PER_DAY);
         }
 
         function nowShortTime() {
@@ -979,157 +1100,9 @@ service cloud.firestore {
             return todayYMD();
         }
 
-        // 잘못 지급된 만기 지급/출금 회차 정정 거래 내역을 정리하고 현재 상태 기준으로 재계산
-        function sanitizeErroneousSavingsTransactions() {
-            if (!appState || !Array.isArray(appState.transactions)) return false;
-
-            const badMemoPattern = /(출금 회차 정정|만기 지급 \(원금)/;
-            const badTxs = appState.transactions.filter((t) => badMemoPattern.test(String(t.memo || '')));
-            if (!badTxs.length) return false;
-
-            badTxs.forEach((t) => {
-                const stu = appState.students.find((s) => s.id === t.studentId);
-                if (!stu) return;
-                const amt = Number(t.amount || 0);
-                if (t.direction === 'in') {
-                    stu.balance = Math.max(0, Number(stu.balance || 0) - amt);
-                } else if (t.direction === 'out') {
-                    stu.balance = Number(stu.balance || 0) + amt;
-                }
-            });
-
-            appState.transactions = appState.transactions.filter((t) => !badMemoPattern.test(String(t.memo || '')));
-
-            // 잘못 만기 처리되었던 적금 계좌가 있다면 현재 날짜 기준 만기일 이전일 경우 진행 중으로 복구
-            const today = todayYMD();
-            if (Array.isArray(appState.savings)) {
-                appState.savings.forEach((sav) => {
-                    if (sav.status === 'matured' && sav.maturityDate && diffDaysYMD(sav.maturityDate, today) < 0) {
-                        sav.status = 'active';
-                    }
-                });
-            }
-
-            return true;
-        }
-
-        // 가입일 ~ (만기일 전일 또는 오늘)까지 일별 적금 자동 출금 기록을 정확히 생성 및 정렬
-        function rebuildInstallmentScheduleAndTransactions(sav) {
-            if (!sav || sav.type !== 'installment') return false;
-            const stu = appState.students.find((s) => s.id === sav.studentId);
-            if (!stu) return false;
-
-            const termMonths = Math.max(1, Number(sav.termMonths) || 12);
-            const joinDate = parseJoinedDateFromRecord(sav, termMonths);
-            sav.joinedDate = joinDate;
-
-            const today = todayYMD();
-            const rawMaturity = sav.maturityDate && /^\d{4}-\d{2}-\d{2}$/.test(String(sav.maturityDate))
-                ? String(sav.maturityDate)
-                : addDaysYMD(joinDate, termMonths * DAYS_PER_MONTH);
-            sav.maturityDate = rawMaturity;
-
-            // 출금 대상 마지막 날짜는 만기일 전일과 오늘 중 더 이른 날짜
-            const dayBeforeMaturity = addDaysYMD(rawMaturity, -1);
-            const endEligibleDate = diffDaysYMD(dayBeforeMaturity, today) <= 0 ? today : dayBeforeMaturity;
-
-            const totalDaysFromJoin = diffDaysYMD(joinDate, endEligibleDate);
-            if (totalDaysFromJoin < 0) {
-                sav.lastPaidDate = today;
-                return false;
-            }
-
-            const existingSavTxs = appState.transactions.filter(
-                (t) => t.studentId === stu.id && String(t.memo || '').startsWith(`${sav.productName}(`)
-            );
-
-            const perCycle = Number(sav.monthlyAmount || 0) > 0
-                ? Number(sav.monthlyAmount)
-                : (() => {
-                    const joinedTx = existingSavTxs.find((t) => String(t.memo || '').includes('가입'));
-                    if (joinedTx && Number(joinedTx.amount || 0) > 0) return Number(joinedTx.amount);
-                    const autoTx = existingSavTxs.find((t) => String(t.memo || '').includes('자동 출금') && Number(t.amount || 0) > 0);
-                    if (autoTx) return Number(autoTx.amount);
-                    return Math.max(100, Number(sav.principal || 10000));
-                })();
-            sav.monthlyAmount = perCycle;
-
-            // 기존 해당 적금 관련 거래내역을 제거한 뒤 가입일~오늘까지 1일 1회차 기준으로 재구성
-            const otherTxs = appState.transactions.filter(
-                (t) => !(t.studentId === stu.id && String(t.memo || '').startsWith(`${sav.productName}(`))
-            );
-
-            // 기존에 출금된 원금만큼 잔액을 되돌린 뒤 실제 회차 수만큼 다시 출금 반영
-            const previouslyDeducted = existingSavTxs
-                .filter((t) => t.direction === 'out' && Number(t.amount || 0) > 0)
-                .reduce((acc, t) => acc + Number(t.amount || 0), 0);
-            const refundBeforeRebuild = previouslyDeducted > 0
-                ? previouslyDeducted
-                : Math.max(0, Number(sav.principal || 0));
-            if (refundBeforeRebuild > 0) {
-                stu.balance = Number(stu.balance || 0) + refundBeforeRebuild;
-            }
-
-            let paidCycles = 0;
-            let principal = 0;
-            let missedCount = 0;
-            const rebuiltTxs = [];
-
-            for (let dayOffset = 0; dayOffset <= totalDaysFromJoin; dayOffset++) {
-                const stepDate = addDaysYMD(joinDate, dayOffset);
-                const stepTxTime = formatYmdToTxTime(stepDate, dayOffset === 0 ? '13:58' : '09:00');
-                const cycleNum = dayOffset + 1;
-
-                if (cycleNum <= termMonths) {
-                    if (Number(stu.balance || 0) >= perCycle) {
-                        stu.balance = Number(stu.balance || 0) - perCycle;
-                        paidCycles += 1;
-                        principal += perCycle;
-                        const memo = dayOffset === 0
-                            ? `${sav.productName}(${sav.termLabel || '1년'}, 만기 ${sav.maturityDate}) ${paidCycles}/${termMonths}회차 가입`
-                            : `${sav.productName}(${sav.termLabel || '1년'}) ${paidCycles}/${termMonths}회차 자동 출금`;
-                        rebuiltTxs.push({
-                            id: `tx_sav_${sav.id}_${stepDate}_${cycleNum}`,
-                            time: stepTxTime,
-                            studentId: stu.id,
-                            studentName: stu.name,
-                            direction: 'out',
-                            amount: perCycle,
-                            memo
-                        });
-                    } else {
-                        missedCount += 1;
-                        sav.maturityDate = addDaysYMD(sav.maturityDate, 1);
-                        rebuiltTxs.push({
-                            id: `tx_sav_${sav.id}_${stepDate}_miss`,
-                            time: stepTxTime,
-                            studentId: stu.id,
-                            studentName: stu.name,
-                            direction: 'out',
-                            amount: 0,
-                            memo: `${sav.productName} 납입 잔액 부족 → 만기일 +1일 연장 (${sav.maturityDate})`
-                        });
-                    }
-                }
-            }
-
-            sav.paidCycles = Math.max(1, paidCycles);
-            sav.principal = principal > 0 ? principal : perCycle;
-            sav.missedCount = missedCount;
-            sav.lastPaidDate = today;
-
-            // 날짜 오름차순으로 생성한 뒤 최신순(unshift 순서)으로 합쳐서 날짜순 회차 기록이 자연스럽게 보이도록 배치
-            const sortedRebuilt = rebuiltTxs.reverse();
-            appState.transactions = [...sortedRebuilt, ...otherTxs];
-
-            return true;
-        }
-
         // 기존 저장된 예·적금 데이터에 lastPaidDate / monthlyAmount / termMonths가 비어 있을 경우 보정
         function normalizeSavingsRecords() {
             if (!appState || !Array.isArray(appState.savings)) return;
-
-            sanitizeErroneousSavingsTransactions();
 
             appState.savings.forEach((sav) => {
                 const termMonths = Math.max(1, Number(sav.termMonths) || 12);
@@ -1164,7 +1137,6 @@ service cloud.firestore {
                     if (!sav.principal || Number(sav.principal) <= 0) {
                         sav.principal = inferredMonthly * paidCycles;
                     }
-                    rebuildInstallmentScheduleAndTransactions(sav);
                 }
 
                 if (!sav.lastPaidDate) {
@@ -1181,40 +1153,22 @@ service cloud.firestore {
             const today = todayYMD();
             let changed = false;
 
-            // 1. 각 적금 계좌별로 lastPaidDate부터 오늘까지 지난 일수만큼 날짜별 거래 기록과 함께 소급 출금 실행
-            appState.savings.forEach((sav) => {
-                if (sav.status !== 'active' || sav.type !== 'installment') return;
-                const lastPaid = sav.lastPaidDate || sav.joinedDate || today;
-                const missedDays = diffDaysYMD(lastPaid, today);
-                if (missedDays > 0) {
-                    for (let d = 1; d <= missedDays; d++) {
-                        if (sav.status !== 'active') break;
-                        const stepDate = addDaysYMD(lastPaid, d);
-                        const stepTxTime = formatYmdToTxTime(stepDate, '09:00');
-                        if (processSingleInstallmentCycle(sav, stepDate, stepTxTime)) {
-                            changed = true;
-                        }
-                    }
-                }
-            });
-
-            // 2. 만기 도래 예·적금 자동 지급 확인
-            if (autoSettleMaturedSavings(today) > 0) {
-                changed = true;
-            }
-
-            // 3. lastProcessedDay 기준으로 전체 일일 주기(보통예금 이자 등) 확인
+            // 각 날짜의 납입을 한 번만 처리한 다음 만기와 이자를 정산한다.
             const last = appState.lastProcessedDay || today;
-            if (today !== last) {
-                const diff = Math.max(0, diffDaysYMD(last, today));
-                if (diff > 0) {
-                    processRealDays(diff, { skipInstallments: true });
+            const active = appState.savings.filter(s => s.status === 'active' && s.type === 'installment');
+            const start = active.reduce((date, s) => s.lastPaidDate < date ? s.lastPaidDate : date, last);
+            for (let day = addDaysYMD(start, 1); day <= today; day = addDaysYMD(day, 1)) {
+                for (const sav of active) {
+                    if (processSingleInstallmentCycle(sav, day, formatYmdToTxTime(day, '09:00'))) changed = true;
+                }
+                if (autoSettleMaturedSavings(day)) changed = true;
+                if (day > last) {
+                    processDemandInterest(day);
+                    appState.lastProcessedDay = day;
                     changed = true;
                 }
-                appState.lastProcessedDay = today;
-                changed = true;
             }
-
+            if (autoSettleMaturedSavings(today)) changed = true;
             if (changed) {
                 saveState(true);
             }
@@ -1224,6 +1178,7 @@ service cloud.firestore {
             if (!sav || sav.status !== 'active' || sav.type !== 'installment') return false;
             const stu = appState.students.find((s) => s.id === sav.studentId);
             const termMonths = Math.max(1, Number(sav.termMonths) || 12);
+            if (!stu || (sav.lastPaidDate && stepDate <= sav.lastPaidDate)) return false;
             const currentPaid = Number(sav.paidCycles || 0);
             const joinDate = sav.joinedDate || stepDate;
 
@@ -1245,7 +1200,7 @@ service cloud.firestore {
             }
 
             const payAmt = Number(sav.monthlyAmount || 0);
-            if (payAmt <= 0) {
+            if (!Number.isSafeInteger(payAmt) || payAmt <= 0) {
                 sav.lastPaidDate = stepDate;
                 return false;
             }
@@ -1309,11 +1264,12 @@ service cloud.firestore {
             if (!Array.isArray(appState.students) || appState.students.length === 0) {
                 appState.students = getInitialState().students;
             }
+            appState.students = appState.students.filter(stu => stu && typeof stu === 'object');
             appState.students.forEach((stu, idx) => {
                 if (!stu.id) stu.id = `stu_${idx + 1}`;
                 if (!stu.name) stu.name = `학생${idx + 1}`;
                 if (!stu.accountNo) stu.accountNo = `1004-52-${String(idx + 1).padStart(4, '0')}`;
-                if (!stu.pin) stu.pin = '1111';
+                if (stu.pin == null) stu.pin = '';
                 const numBal = Number(stu.balance);
                 stu.balance = Number.isFinite(numBal) && numBal >= 0 ? Math.floor(numBal) : 0;
             });
@@ -1321,6 +1277,7 @@ service cloud.firestore {
             if (!Array.isArray(appState.stocks) || appState.stocks.length === 0) {
                 appState.stocks = getInitialState().stocks;
             }
+            appState.stocks = appState.stocks.filter(stk => stk && typeof stk === 'object');
             appState.stocks.forEach((stk, idx) => {
                 if (!stk.id) stk.id = `stk_${idx + 1}`;
                 const numPrice = Number(stk.price);
@@ -1333,33 +1290,40 @@ service cloud.firestore {
                 appState.transactions = [];
             }
 
-            // '신규 계좌 개설 지원금' 항목을 입금(in)으로 보정하고 12/03 날짜로 고정
-            const nowYear = new Date().getFullYear();
-            appState.transactions.forEach((tx) => {
-                const memoStr = String(tx?.memo || '');
-                if (memoStr.includes('신규 계좌 개설 지원금') || memoStr.includes('계좌 개설 초기 지원금')) {
+            appState.transactions = appState.transactions.filter(tx => tx && typeof tx === 'object');
+            appState.transactions.forEach(tx => {
+                const memo = String(tx.memo || '');
+                if (memo === '신규 계좌 개설 지원금' || memo === '계좌 개설 초기 지원금') {
                     tx.direction = 'in';
-                    tx.amount = Math.abs(Number(tx.amount || 0)) || 100000;
-                    const timePartMatch = String(tx.time || '').match(/(\d{1,2}:\d{2})$/);
-                    const hhmm = timePartMatch ? timePartMatch[1] : '09:00';
-                    tx.time = `${nowYear}/12/03 ${hhmm}`;
+                    const amount = Number(tx.amount);
+                    tx.amount = Number.isFinite(amount) ? Math.abs(amount) : 0;
                 }
             });
 
             if (!Array.isArray(appState.savings)) {
                 appState.savings = [];
             }
+            appState.savings = appState.savings.filter(sav => sav && typeof sav === 'object');
             if (!appState.teacherPin || String(appState.teacherPin).trim().length < 4) {
                 appState.teacherPin = '1234';
             }
 
             // 로그인된 학생 ID가 명단에 없으면 초기화
-            if (appState.loggedInStudentId && !appState.students.some((s) => s.id === appState.loggedInStudentId)) {
+            if (appState.loggedInStudentId && !appState.students.some((s) => s.id === appState.loggedInStudentId && s.pin)) {
                 appState.loggedInStudentId = null;
             }
 
             ensureStockCostBasis();
             normalizeSavingsRecords();
+        }
+
+        function displayText(value) {
+            const entities = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
+            return String(value ?? '').replace(/[&<>"']/g, character => entities[character]);
+        }
+
+        function actionId(value) {
+            return displayText(JSON.stringify(String(value)));
         }
 
         function formatWon(n) {
@@ -1396,7 +1360,7 @@ service cloud.firestore {
             const dotClass = isOnline ? 'bg-emerald-500' : 'bg-amber-400';
             const txtClass = isOnline ? 'text-emerald-600' : 'text-amber-600';
             syncEl.className = `text-[11px] ${txtClass} font-semibold flex items-start gap-1 leading-snug break-keep`;
-            syncEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${dotClass} mt-1 shrink-0"></span> <span class="break-keep">${text}</span>`;
+            syncEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${dotClass} mt-1 shrink-0"></span> <span class="break-keep">${displayText(text)}</span>`;
         }
 
         function parseCloudSettingsFromUrlAndStorage() {
@@ -1462,11 +1426,19 @@ service cloud.firestore {
             return activeCloudSettings;
         }
 
-        async function initCloudSync() {
-            const cfgObj = parseCloudSettingsFromUrlAndStorage();
+        let connectingCloud;
+        function initCloudSync(settings) {
+            if (connectingCloud) return connectingCloud;
+            connectingCloud = connectCloud(settings).finally(() => { connectingCloud = null; });
+            return connectingCloud;
+        }
+
+        async function connectCloud(settings) {
+            if (cloudSession?.pending) await cloudSession.queue;
+            const cfgObj = settings || parseCloudSettingsFromUrlAndStorage();
             if (!cfgObj.firebaseConfig || !cfgObj.firebaseConfig.projectId) {
                 updateSyncBadge('로컬 저장소 모드 (모든 기기 연동하려면 클라우드 DB 설정)', false);
-                return;
+                return false;
             }
 
             try {
@@ -1475,13 +1447,19 @@ service cloud.firestore {
                     cloudUnsubscribe = null;
                 }
 
-                const fbApp = initializeApp(cfgObj.firebaseConfig, 'smart_class_bank_' + cfgObj.roomCode);
+                cloudSession = null;
+                cloudDocRef = null;
+                const sdk = await withConnectionTimeout(firebaseSdk());
+                const {initializeApp, getAuth, signInWithCustomToken, signInAnonymously, getFirestore, doc, onSnapshot} = sdk;
+                ({getDoc, runTransaction} = sdk);
+                const appName = `smart_class_bank_${cfgObj.firebaseConfig.projectId}_${cfgObj.roomCode}`;
+                const fbApp = initializeApp(cfgObj.firebaseConfig, appName);
                 const fbAuth = getAuth(fbApp);
                 try {
                     if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                        await signInWithCustomToken(fbAuth, __initial_auth_token);
+                        await withConnectionTimeout(signInWithCustomToken(fbAuth, __initial_auth_token));
                     } else {
-                        await signInAnonymously(fbAuth);
+                        await withConnectionTimeout(signInAnonymously(fbAuth));
                     }
                 } catch (authErr) {
                     console.warn('익명 인증 건너뜀:', authErr?.code || authErr);
@@ -1491,76 +1469,32 @@ service cloud.firestore {
                 const safeRoom = encodeURIComponent(cfgObj.roomCode || 'our-class-bank');
                 cloudDocRef = doc(cloudDb, 'smart_class_bank_rooms', safeRoom);
 
-                try {
-                    const snap = await getDoc(cloudDocRef);
-                    if (snap.exists()) {
-                        const remoteData = snap.data()?.state;
-                        if (remoteData && Array.isArray(remoteData.students) && remoteData.students.length > 0) {
-                            isApplyingCloudSnapshot = true;
-                            const prevStudentId = appState?.loggedInStudentId || null;
-                            appState = {
-                                ...getInitialState(),
-                                ...remoteData,
-                                loggedInStudentId: prevStudentId,
-                                students: remoteData.students,
-                                savings: Array.isArray(remoteData.savings) ? remoteData.savings : [],
-                                stocks: Array.isArray(remoteData.stocks) && remoteData.stocks.length ? remoteData.stocks : getInitialState().stocks,
-                                transactions: Array.isArray(remoteData.transactions) ? remoteData.transactions : []
-                            };
-                            ensureStockCostBasis();
-                            normalizeSavingsRecords();
-                            localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-                            if (Array.isArray(appState.students) && appState.students.length > 0) {
-                                localStorage.setItem(ROSTER_BACKUP_KEY, JSON.stringify(appState.students));
-                            }
-                            isApplyingCloudSnapshot = false;
-                            renderAll();
-                        }
-                    } else if (appState) {
-                        const { loggedInStudentId, ...sharedState } = appState;
-                        await setDoc(cloudDocRef, { state: sharedState, updatedAt: Date.now() }, { merge: true });
-                    }
-                } catch (readErr) {
-                    if (readErr?.code === 'permission-denied') {
-                        updateSyncBadge('Firestore 권한 필요 (규칙 확인)', false);
-                        return;
-                    }
-                    throw readErr;
-                }
-
+                const session = { ref: cloudDocRef, pending: 0, queue: Promise.resolve(), version: null };
+                const initial = await withConnectionTimeout(runTransaction(cloudDb, async tx => {
+                    const snap = await tx.get(session.ref);
+                    if (snap.exists()) return snap.data();
+                    const { loggedInStudentId, ...state } = appState;
+                    const data = {state, version: revision(), updatedAt: Date.now()};
+                    tx.set(session.ref, data);
+                    return data;
+                }));
+                if (!Array.isArray(initial?.state?.students)) throw Error('클라우드 장부 형식을 확인해 주세요.');
+                cloudSession = session;
+                session.version = initial.version || initial.updatedAt || null;
+                acceptState(initial.state);
                 cloudUnsubscribe = onSnapshot(
-                    cloudDocRef,
-                    (docSnap) => {
-                        if (!docSnap.exists()) return;
-                        const remoteState = docSnap.data()?.state;
-                        if (!remoteState || !Array.isArray(remoteState.students)) return;
-                        const serializedRemote = JSON.stringify(remoteState);
-                        const currentShared = (() => {
-                            const { loggedInStudentId, ...rest } = appState || {};
-                            return JSON.stringify(rest);
-                        })();
-                        if (serializedRemote === currentShared) return;
-
-                        isApplyingCloudSnapshot = true;
-                        const keepLoginId = appState?.loggedInStudentId || null;
-                        appState = {
-                            ...getInitialState(),
-                            ...remoteState,
-                            loggedInStudentId: keepLoginId,
-                            students: remoteState.students,
-                            savings: Array.isArray(remoteState.savings) ? remoteState.savings : [],
-                            stocks: Array.isArray(remoteState.stocks) && remoteState.stocks.length ? remoteState.stocks : getInitialState().stocks,
-                            transactions: Array.isArray(remoteState.transactions) ? remoteState.transactions : []
-                        };
-                        ensureStockCostBasis();
-                        normalizeSavingsRecords();
-                        ensureDataIntegrity();
-                        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-                        if (Array.isArray(appState.students) && appState.students.length > 0) {
-                            localStorage.setItem(ROSTER_BACKUP_KEY, JSON.stringify(appState.students));
+                    session.ref,
+                    (snap) => {
+                        if (session !== cloudSession || snap.metadata.hasPendingWrites || snap.metadata.fromCache || !snap.exists()) return;
+                        if (session.pending) {
+                            session.refresh = true;
+                            return;
                         }
-                        isApplyingCloudSnapshot = false;
-                        renderAll();
+                        const data = snap.data();
+                        const version = data.version || data.updatedAt || null;
+                        if (!data.state?.students || session.version === version) return;
+                        session.version = version;
+                        acceptState(data.state);
                         updateSyncBadge(`실시간 동기화 연결됨 (${cfgObj.roomCode})`, true);
                     },
                     (err) => {
@@ -1574,38 +1508,87 @@ service cloud.firestore {
                 );
 
                 updateSyncBadge(`실시간 동기화 연결됨 (${cfgObj.roomCode})`, true);
+                return true;
             } catch (err) {
                 if (err?.code === 'permission-denied') {
                     updateSyncBadge('Firestore 권한 필요 (규칙 확인)', false);
-                    return;
+                    return false;
                 }
                 console.error(err);
                 updateSyncBadge('클라우드 연결 확인 필요', false);
+                return false;
             }
         }
 
-        async function pushStateToCloud(showToast = false) {
-            if (!cloudDocRef || isApplyingCloudSnapshot || !appState) return;
-            try {
-                const { loggedInStudentId, ...sharedState } = appState;
-                await setDoc(cloudDocRef, { state: sharedState, updatedAt: Date.now() }, { merge: true });
-                updateSyncBadge(`실시간 동기화됨 (${nowShortTime().split(' ')[1]})`, true);
-                if (showToast) {
-                    showNotice('모든 기기(PC·휴대폰·디벗)에 실시간 전송되었습니다!');
-                }
-            } catch (err) {
-                if (err?.code === 'permission-denied') {
-                    updateSyncBadge('Firestore 권한 필요 (규칙 확인)', false);
-                    if (showToast) {
-                        showNotice('Firestore 규칙에서 읽기/쓰기 권한이 필요합니다. [클라우드 DB 설정]의 규칙을 확인해 주세요.');
+        // 이전 화면의 학급 전체 데이터로 다른 기기의 거래를 덮어쓰지 않는다.
+        function pushStateToCloud(showToast = false, apply = null) {
+            const session = cloudSession;
+            if (!session) return Promise.resolve(false);
+            const db = cloudDb;
+            const { loggedInStudentId, ...state } = structuredClone(appState);
+            const version = revision();
+            session.pending++;
+            const generation = session.generation || 0;
+            session.queue = session.queue.then(async () => {
+                if (session !== cloudSession || generation !== (session.generation || 0)) return false;
+                const result = await runTransaction(db, async tx => {
+                    const snap = await tx.get(session.ref);
+                    const data = snap.data();
+                    if (!data?.state) throw Error('학급 데이터를 찾을 수 없습니다.');
+                    const current = data.version || data.updatedAt || null;
+                    let next = state;
+                    if (apply) {
+                        next = structuredClone(data.state);
+                        apply(next);
+                        next.revision = revision();
+                    } else if (current !== session.version) {
+                        throw Error('다른 기기에서 변경되었습니다.');
                     }
-                    return;
+                    tx.update(session.ref, {state: next, version, updatedAt: Date.now()});
+                    return next;
+                });
+                session.version = version;
+                if (session !== cloudSession) return false;
+                if (result !== state) {
+                    session.generation = generation + 1;
+                    try { acceptState(result); }
+                    catch (err) { console.error('저장 후 화면 갱신 실패', err); }
+                    if (session.pending > 1) showNotice('다른 기기의 거래를 반영했습니다. 이후 변경 사항을 확인해 주세요.');
                 }
-                console.error(err);
-                if (showToast) {
-                    showNotice('클라우드 전송 중 오류가 발생했습니다. Firebase 규칙/설정을 확인해 주세요.');
+                updateSyncBadge(`실시간 동기화됨 (${nowShortTime().split(' ')[1]})`, true);
+                if (showToast) showNotice('모든 기기(PC·휴대폰·디벗)에 실시간 전송되었습니다!');
+                return true;
+            }).catch(async err => {
+                console.warn(err);
+                session.generation = generation + 1;
+                if (session !== cloudSession) return false;
+                try {
+                    const data = (await getDoc(session.ref)).data();
+                    if (data?.state && session === cloudSession) {
+                        session.version = data.version || data.updatedAt || null;
+                        acceptState(data.state);
+                    }
+                } catch (readError) { console.warn(readError); }
+                updateSyncBadge('저장 확인 필요', false);
+                const detail = apply && !err.code && err.message;
+                showNotice(detail || '저장을 확인하지 못했어요. 최신 거래 내역을 확인한 뒤 다시 시도해 주세요.');
+                return false;
+             }).finally(async () => {
+                session.pending--;
+                if (!session.pending && session.refresh && session === cloudSession) {
+                    session.refresh = false;
+                    const previous = session.version;
+                    try {
+                        const data = (await getDoc(session.ref)).data();
+                        const current = data?.version || data?.updatedAt || null;
+                        if (data?.state && session === cloudSession && !session.pending && previous === session.version && current !== previous) {
+                            session.version = current;
+                            acceptState(data.state);
+                        }
+                    } catch (err) { console.warn(err); }
                 }
-            }
+            });
+            return session.queue;
         }
 
         function getInitialState() {
@@ -1616,15 +1599,15 @@ service cloud.firestore {
                 lastProcessedDay: today,
                 demandInterestDayCounter: 0,
                 students: [
-                    { id: 'stu_1', name: '고경태', accountNo: '1004-52-0001', pin: '1111', balance: 101000 },
-                    { id: 'stu_2', name: '이할미', accountNo: '1004-52-0002', pin: '2222', balance: 84500 },
-                    { id: 'stu_3', name: 'T1', accountNo: '1004-52-0003', pin: '3333', balance: 125000 }
+                    { id: 'stu_1', name: '연습 학생 A', accountNo: '1004-52-0001', pin: '1111', balance: 101000 },
+                    { id: 'stu_2', name: '연습 학생 B', accountNo: '1004-52-0002', pin: '2222', balance: 84500 },
+                    { id: 'stu_3', name: '연습 학생 C', accountNo: '1004-52-0003', pin: '3333', balance: 125000 }
                 ],
                 savings: [
                     {
                         id: 'sav_1',
                         studentId: 'stu_1',
-                        studentName: '고경태',
+                        studentName: '연습 학생 A',
                         type: 'installment',
                         productName: '꿈나무 정기적금',
                         rate: 0.03,
@@ -1656,8 +1639,8 @@ service cloud.firestore {
         function ensureStockCostBasis() {
             if (!appState || !Array.isArray(appState.stocks)) return;
             appState.stocks.forEach((stk) => {
-                if (!stk.holdings) stk.holdings = {};
-                if (!stk.costBasis) stk.costBasis = {};
+                if (!stk.holdings || typeof stk.holdings !== 'object' || Array.isArray(stk.holdings)) stk.holdings = {};
+                if (!stk.costBasis || typeof stk.costBasis !== 'object' || Array.isArray(stk.costBasis)) stk.costBasis = {};
                 Object.keys(stk.holdings).forEach((stuId) => {
                     const qty = Number(stk.holdings[stuId] || 0);
                     if (qty > 0 && (stk.costBasis[stuId] === undefined || stk.costBasis[stuId] === null)) {
@@ -1671,16 +1654,22 @@ service cloud.firestore {
 
         function saveState(syncCloud = true) {
             try {
-                if (Array.isArray(appState?.students) && appState.students.length > 0) {
-                    localStorage.setItem(ROSTER_BACKUP_KEY, JSON.stringify(appState.students));
+                if (!cloudSession) {
+                    const latest = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+                    if (latest?.students && (latest.revision || null) !== localRevision) {
+                        acceptState(latest);
+                        queueMicrotask(() => showNotice('다른 창에서 변경되었습니다. 확인 후 다시 시도해 주세요.'));
+                        return false;
+                    }
                 }
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-                updateSyncBadge(`실시간 동기화됨 (${nowShortTime().split(' ')[1]})`, true);
-                if (syncCloud && !isApplyingCloudSnapshot) {
-                    pushStateToCloud(false);
-                }
+                if (syncCloud) appState.revision = revision();
+                persistLocal();
+                if (syncCloud && cloudSession) return pushStateToCloud();
+                return true;
             } catch (err) {
                 console.error(err);
+                queueMicrotask(() => showNotice('저장하지 못했습니다. 브라우저 저장 공간을 확인해 주세요.'));
+                return false;
             }
         }
 
@@ -1707,7 +1696,7 @@ service cloud.firestore {
                     if (val && Array.isArray(val.students) && val.students.length > 0) {
                         const isDefaultSampleOnly =
                             val.students.length === 3 &&
-                            ['고경태', '이할미', 'T1'].every((nm) => val.students.some((s) => s.name === nm));
+                            ['연습 학생 A', '연습 학생 B', '연습 학생 C'].every((nm) => val.students.some((s) => s.name === nm));
                         if (!isDefaultSampleOnly) {
                             return val.students;
                         }
@@ -1772,7 +1761,7 @@ service cloud.firestore {
                     if (studentsArr && studentsArr.length > 0) {
                         const isDefaultSampleOnly =
                             studentsArr.length === 3 &&
-                            ['고경태', '이할미', 'T1'].every((nm) => studentsArr.some((s) => s.name === nm)) &&
+                            ['연습 학생 A', '연습 학생 B', '연습 학생 C'].every((nm) => studentsArr.some((s) => s.name === nm)) &&
                             (!Array.isArray(val.transactions) || val.transactions.length === 0);
 
                         if (!isDefaultSampleOnly) {
@@ -1799,6 +1788,7 @@ service cloud.firestore {
                 const raw = localStorage.getItem(STORAGE_KEY);
                 if (raw) {
                     const parsed = JSON.parse(raw);
+                    localRevision = parsed?.revision || null;
                     if (parsed && typeof parsed === 'object') {
                         appState = {
                             ...init,
@@ -1882,9 +1872,9 @@ service cloud.firestore {
             }
         }
 
-        function addTx(studentId, studentName, direction, amount, memo, customTime = null) {
-            appState.transactions.unshift({
-                id: 'tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        function addTx(studentId, studentName, direction, amount, memo, customTime = null, state = appState, id = null) {
+            state.transactions.unshift({
+                id: id || 'tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
                 time: customTime || nowShortTime(),
                 studentId,
                 studentName,
@@ -1892,42 +1882,22 @@ service cloud.firestore {
                 amount: Number(amount),
                 memo
             });
-            if (appState.transactions.length > 300) {
-                appState.transactions = appState.transactions.slice(0, 300);
+            if (state.transactions.length > 300) {
+                state.transactions = state.transactions.slice(0, 300);
             }
         }
 
-        function processRealDays(dayCount, options = {}) {
-            const days = Math.max(0, Math.floor(Number(dayCount || 0)));
-            if (days <= 0) return;
-            normalizeSavingsRecords();
-
-            for (let i = 0; i < days; i++) {
-                const simDate = addDaysYMD(appState.lastProcessedDay || todayYMD(), i + 1);
-                const simTxTime = formatYmdToTxTime(simDate, '09:00');
-
-                if (!options.skipInstallments) {
-                    appState.savings.forEach((sav) => {
-                        if (sav.status !== 'active' || sav.type !== 'installment') return;
-                        processSingleInstallmentCycle(sav, simDate, simTxTime);
-                    });
-                }
-
-                autoSettleMaturedSavings(simDate);
-
-                appState.demandInterestDayCounter = Number(appState.demandInterestDayCounter || 0) + 1;
-                if (appState.demandInterestDayCounter >= DAYS_PER_YEAR) {
-                    appState.demandInterestDayCounter = 0;
-                    appState.students.forEach((stu) => {
-                        const interest = Math.round(Number(stu.balance || 0) * 0.01);
-                        if (interest > 0) {
-                            stu.balance += interest;
-                            addTx(stu.id, stu.name, 'in', interest, '보통예금 연 1% 이자 자동 지급 (1년·현실 12일 주기)', simTxTime);
-                        }
-                    });
+        function processDemandInterest(day) {
+            appState.demandInterestDayCounter = Number(appState.demandInterestDayCounter || 0) + 1;
+            if (appState.demandInterestDayCounter < DAYS_PER_YEAR) return;
+            appState.demandInterestDayCounter = 0;
+            for (const stu of appState.students) {
+                const interest = Math.round(Number(stu.balance || 0) * 0.01);
+                if (interest > 0) {
+                    stu.balance += interest;
+                    addTx(stu.id, stu.name, 'in', interest, '보통예금 연 1% 이자 자동 지급 (1년·현실 12일 주기)', formatYmdToTxTime(day, '09:00'));
                 }
             }
-            saveState(true);
         }
 
         function formatShortAccountCode(accountNo, fallbackIndex = 0) {
@@ -1948,9 +1918,11 @@ service cloud.firestore {
         function renderLoginSelect() {
             const sel = document.getElementById('loginStudentSelect');
             if (!sel) return;
+            const selected = sel.value;
             sel.innerHTML = appState.students
-                .map((s, idx) => `<option value="${s.id}">${s.name} (${formatShortAccountCode(s.accountNo || s.code || s.number, idx)})</option>`)
+                .map((s, idx) => `<option value="${displayText(s.id)}">${displayText(s.name)} (${formatShortAccountCode(s.accountNo || s.code || s.number, idx)})</option>`)
                 .join('');
+            if (appState.students.some(s => s.id === selected)) sel.value = selected;
             onLoginStudentSelectChange();
         }
 
@@ -1959,28 +1931,66 @@ service cloud.firestore {
             const banner = document.getElementById('loginPinStatusBanner');
             const stu = appState.students.find((s) => s.id === sel?.value);
             if (banner && stu) {
-                banner.textContent = `${stu.name}님의 통장 비밀번호(숫자 4자리)를 입력해 주세요.`;
+                const first = !stu.pin;
+                const input = document.getElementById('studentLoginPinInput');
+                const key = JSON.stringify([stu.id, first, stu.pinVersion]);
+                if (input.dataset.owner !== key) {
+                    input.value = document.getElementById('pinConfirm').value = '';
+                    input.dataset.owner = key;
+                }
+                input.maxLength = first ? 4 : 6;
+                input.autocomplete = first ? 'new-password' : 'current-password';
+                document.getElementById('pinConfirmGroup').classList.toggle('hidden', !first);
+                document.getElementById('loginPinLabel').textContent = first ? '새 비밀번호 (숫자 4자리)' : '비밀번호 (숫자 4자리)';
+                document.getElementById('loginAction').textContent = first ? '비밀번호 설정하고 통장 열기' : '내 통장 열기 (로그인)';
+                banner.textContent = first ? `${stu.name}님이 사용할 숫자 4자리를 정하고 두 번 입력해 주세요.` : `${stu.name}님의 통장 비밀번호(숫자 4자리)를 입력해 주세요.`;
             }
         }
 
-        function handleStudentLogin() {
+        let loginPending = false;
+        async function handleStudentLogin() {
+            if (loginPending) return;
             const sel = document.getElementById('loginStudentSelect');
             const pinInput = document.getElementById('studentLoginPinInput');
-            const stuId = sel?.value;
             const enteredPin = (pinInput?.value || '').trim();
-            const stu = appState.students.find((s) => s.id === stuId);
+            const stu = appState.students.find(s => s.id === sel?.value);
 
             if (!stu) return showNotice('학생을 선택해 주세요.');
             if (!enteredPin) return showNotice('비밀번호를 입력해 주세요.');
-            if (String(stu.pin || '') !== enteredPin) {
-                return showNotice('비밀번호가 일치하지 않습니다.');
+            const confirmInput = document.getElementById('pinConfirm');
+            loginPending = true;
+            try {
+                if (!stu.pin) {
+                    if (!/^\d{4}$/.test(enteredPin)) return showNotice('숫자 4자리를 입력해 주세요.');
+                    if (!confirmInput.value) return confirmInput.focus();
+                    if (enteredPin !== confirmInput.value) return showNotice('두 비밀번호가 달라요. 다시 확인해 주세요.');
+                    const pinVersion = stu.pinVersion;
+                    if (!await commitLatestState(state => {
+                        const student = state.students.find(s => s.id === stu.id);
+                        if (!student || student.pin || student.pinVersion !== pinVersion) {
+                            throw Error('비밀번호 상태가 변경됐어요. 다시 확인해 주세요.');
+                        }
+                        student.pin = enteredPin;
+                    })) return;
+                } else if (String(stu.pin) !== enteredPin) {
+                    return showNotice('비밀번호가 일치하지 않습니다.');
+                }
+                const current = appState.students.find(s => s.id === stu.id);
+                if (String(current?.pin) !== enteredPin) return showNotice('비밀번호 상태가 변경됐어요. 다시 확인해 주세요.');
+                appState.loggedInStudentId = stu.id;
+                pinInput.value = confirmInput.value = '';
+                if (!saveState(false)) {
+                    appState.loggedInStudentId = null;
+                    renderAll();
+                    return;
+                }
+                renderAll();
+                showNotice(`${stu.name}님 통장에 로그인되었습니다.`);
+            } catch (err) {
+                showNotice(err.message || '비밀번호를 저장하지 못했어요.');
+            } finally {
+                loginPending = false;
             }
-
-            appState.loggedInStudentId = stu.id;
-            if (pinInput) pinInput.value = '';
-            saveState(false);
-            renderAll();
-            showNotice(`${stu.name}님 통장에 로그인되었습니다.`);
         }
 
         function logoutStudent() {
@@ -2072,18 +2082,14 @@ service cloud.firestore {
 
             listEl.innerHTML = logs
                 .map((t) => {
-                    const memoStr = String(t.memo || '');
-                    const isWelcomeGrant = memoStr.includes('신규 계좌 개설 지원금') || memoStr.includes('계좌 개설 초기 지원금');
-                    const isIn = isWelcomeGrant ? true : t.direction === 'in';
-                    const displayAmount = isWelcomeGrant ? (Math.abs(Number(t.amount || 0)) || 100000) : t.amount;
-                    const displayTime = isWelcomeGrant
-                        ? String(t.time || '').replace(/^\d{4}\/(\d{2}\/\d{2})\s+/, '$1 ') || '12/03 09:00'
-                        : (t.time || nowShortTime());
+                    const isIn = t.direction === 'in';
+                    const displayAmount = t.amount;
+                    const displayTime = String(t.time || nowShortTime()).replace(/^\d{4}\/([\d/]+)\s+/, '$1 ');
                     return `
                         <div class="py-2.5 flex items-center justify-between gap-2 text-xs">
                             <div class="min-w-0">
-                                <p class="font-bold text-slate-800 truncate">${t.memo}</p>
-                                <p class="text-[10px] text-slate-400">${displayTime}</p>
+                                <p class="font-bold text-slate-800 truncate">${displayText(t.memo)}</p>
+                                <p class="text-[10px] text-slate-400">${displayText(displayTime)}</p>
                             </div>
                             <span class="font-black shrink-0 ${isIn ? 'text-emerald-600' : 'text-rose-600'}">
                                 ${isIn ? '+' : '-'}${formatWon(displayAmount)}
@@ -2179,12 +2185,12 @@ service cloud.firestore {
                                 <div class="bg-white/95 rounded-2xl p-3.5 border border-amber-200/80 space-y-2.5 text-xs shadow-2xs">
                                     <div class="flex items-center justify-between gap-2">
                                         <div class="min-w-0">
-                                            <span class="font-extrabold text-slate-900 text-sm">${s.productName}</span>
-                                            <span class="text-[11px] text-amber-700 font-bold ml-1">[${s.termLabel || '1년'}]</span>
+                                            <span class="font-extrabold text-slate-900 text-sm">${displayText(s.productName)}</span>
+                                            <span class="text-[11px] text-amber-700 font-bold ml-1">[${displayText(s.termLabel || '1년')}]</span>
                                         </div>
                                         <div class="flex items-center gap-2 shrink-0">
                                             <span class="font-black text-amber-800 text-sm">${formatWon(summary.currentPrincipal)}</span>
-                                            <button type="button" onclick="openCancelSavingsModal('${s.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-extrabold transition">중도해지</button>
+                                            <button type="button" onclick="openCancelSavingsModal(${actionId(s.id)})" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-extrabold transition">중도해지</button>
                                         </div>
                                     </div>
                                     <div class="bg-amber-50/70 rounded-xl px-3 py-2 grid grid-cols-2 gap-2 text-[11px]">
@@ -2195,7 +2201,7 @@ service cloud.firestore {
                                         </div>
                                         <div class="text-right">
                                             <span class="text-slate-500 block">만기 예정일</span>
-                                            <strong class="text-slate-900 font-extrabold">${s.maturityDate}</strong>
+                                            <strong class="text-slate-900 font-extrabold">${displayText(s.maturityDate)}</strong>
                                             <span class="text-emerald-700 font-bold block text-[10px]">받을 금액 ${formatWon(summary.totalpayout)}</span>
                                         </div>
                                     </div>
@@ -2212,6 +2218,8 @@ service cloud.firestore {
                 }
             }
 
+            renderMarketPrices('studentPriceRows');
+            renderNews('studentNews');
             const ownedStocks = appState.stocks.filter((stk) => Number((stk.holdings && stk.holdings[stu.id]) || 0) > 0);
             const stkSec = document.getElementById('activeStocksSection');
             const stkList = document.getElementById('myStocksList');
@@ -2229,7 +2237,7 @@ service cloud.firestore {
                             return `
                                 <div class="bg-white/90 rounded-xl px-3 py-2 border border-emerald-200/70 flex items-center justify-between gap-2 text-xs">
                                     <div>
-                                        <span class="font-bold text-slate-800">${stk.name} (${qty}주)</span>
+                                        <span class="font-bold text-slate-800">${displayText(stk.name)} (${qty}주)</span>
                                         <p class="text-[10px] text-slate-500">매수 금액 <strong class="text-slate-700">${formatWon(buyAmt)}</strong></p>
                                     </div>
                                     <div class="text-right">
@@ -2249,7 +2257,7 @@ service cloud.firestore {
         }
 
         function openCancelSavingsModal(savId) {
-            const sav = appState.savings.find((s) => s.id === savId && s.status === 'active');
+            const sav = appState.savings.find(s => s.id === savId && s.studentId === appState.loggedInStudentId && s.status === 'active');
             if (!sav) return;
             pendingCancelSavingsId = savId;
             const descEl = document.getElementById('cancelSavingsDesc');
@@ -2259,34 +2267,69 @@ service cloud.firestore {
             openModal('cancelSavingsModal');
         }
 
-        function confirmCancelSavings() {
-            if (!pendingCancelSavingsId) return;
-            const sav = appState.savings.find((s) => s.id === pendingCancelSavingsId && s.status === 'active');
-            pendingCancelSavingsId = null;
-            closeModal('cancelSavingsModal');
-            if (!sav) return;
-
-            const stu = appState.students.find((s) => s.id === sav.studentId);
-            const refundPrincipal = Number(sav.principal || 0);
-            sav.status = 'cancelled';
-            if (stu && refundPrincipal > 0) {
-                stu.balance = Number(stu.balance || 0) + refundPrincipal;
-                addTx(stu.id, stu.name, 'in', refundPrincipal, `${sav.productName} 중도해지 원금 환급 (이자 미지급)`);
+        async function confirmCancelSavings() {
+            if (studentOperationPending) return showNotice('이전 거래를 저장하고 있어요. 잠시 기다려 주세요.');
+            const id = pendingCancelSavingsId;
+            const stu = appState.students.find(s => s.id === appState.loggedInStudentId);
+            if (!id || !stu?.pin) return;
+            const txId = 'tx_' + revision();
+            const time = nowShortTime();
+            let productName, refund;
+            studentOperationPending = true;
+            try {
+                const saved = await commitLatestState(state => {
+                    const account = currentStudentAccount(state, stu);
+                    const sav = state.savings.find(s => s.id === id && s.studentId === account.id && s.status === 'active');
+                    if (!sav) throw Error('이미 처리됐거나 가입 내역이 변경됐어요.');
+                    refund = Number(sav.principal);
+                    productName = sav.productName;
+                    if (!Number.isSafeInteger(refund) || refund < 0) throw Error('납입 원금을 확인해 주세요.');
+                    const balance = Number(account.balance) + refund;
+                    if (!Number.isSafeInteger(balance)) throw Error('환급 후 잔액 한도를 넘어요.');
+                    account.balance = balance;
+                    sav.status = 'cancelled';
+                    if (refund) addTx(account.id, account.name, 'in', refund, `${productName} 중도해지 원금 환급 (이자 미지급)`, time, state, txId);
+                });
+                if (!saved) return;
+                pendingCancelSavingsId = null;
+                closeModal('cancelSavingsModal');
+                renderAll();
+                showNotice(`${productName} 중도해지가 완료되어 원금 ${formatWon(refund)}이 환급되었습니다. (이자 미지급)`);
+            } catch (err) {
+                showNotice(err.message || '중도해지 내역을 저장하지 못했어요.');
+            } finally {
+                studentOperationPending = false;
             }
-            saveState(true);
-            renderAll();
-            showNotice(`${sav.productName} 중도해지가 완료되어 원금 ${formatWon(refundPrincipal)}이 환급되었습니다. (이자 미지급)`);
         }
 
-        function copyAccountNumber() {
-            const txt = document.getElementById('displayAccountNum')?.textContent || '';
+        async function copyToClipboard(text) {
+            if (navigator.clipboard?.writeText) {
+                try {
+                    await navigator.clipboard.writeText(text);
+                    return;
+                } catch (_) {}
+            }
             const temp = document.createElement('textarea');
-            temp.value = txt;
+            temp.value = text;
+            temp.style.cssText = 'position:fixed; top:0; left:-9999px';
             document.body.appendChild(temp);
-            temp.select();
-            document.execCommand('copy');
-            document.body.removeChild(temp);
-            showNotice(`계좌번호(${txt})가 복사되었습니다.`);
+            try {
+                temp.select();
+                if (!document.execCommand('copy')) throw Error('Clipboard unavailable');
+            } finally {
+                temp.remove();
+            }
+        }
+
+        async function copyAccountNumber() {
+            const txt = document.getElementById('displayAccountNum')?.textContent || '';
+            if (!txt) return;
+            try {
+                await copyToClipboard(txt);
+                showNotice(`계좌번호(${txt})가 복사되었습니다.`);
+            } catch (_) {
+                showNotice('계좌번호를 복사하지 못했어요.');
+            }
         }
 
         function openTransferModal() {
@@ -2296,7 +2339,7 @@ service cloud.firestore {
             const sel = document.getElementById('transferRecipientSelect');
             sel.innerHTML = appState.students
                 .filter((s) => s.id !== stu.id)
-                .map((s) => `<option value="${s.id}">${s.name} (${s.accountNo})</option>`)
+                .map((s) => `<option value="${displayText(s.id)}">${displayText(s.name)} (${displayText(s.accountNo)})</option>`)
                 .join('');
             document.getElementById('transferAmountInput').value = '';
             document.getElementById('transferMemoInput').value = '';
@@ -2314,25 +2357,43 @@ service cloud.firestore {
             document.getElementById('transferAmountInput').value = Number(stu.balance || 0);
         }
 
-        function executeStudentTransfer() {
-            const stu = appState.students.find((s) => s.id === appState.loggedInStudentId);
-            const recId = document.getElementById('transferRecipientSelect')?.value;
-            const rec = appState.students.find((s) => s.id === recId);
-            const amt = Math.floor(Number(document.getElementById('transferAmountInput')?.value || 0));
-            const memo = (document.getElementById('transferMemoInput')?.value || '').trim();
-
-            if (!rec) return showNotice('받는 친구를 선택해 주세요.');
-            if (amt <= 0) return showNotice('송금 금액을 입력해 주세요.');
-            if (stu.balance < amt) return showNotice('잔액이 부족합니다.');
-
-            stu.balance -= amt;
-            rec.balance += amt;
-            addTx(stu.id, stu.name, 'out', amt, `${rec.name}님에게 송금${memo ? ` (${memo})` : ''}`);
-            addTx(rec.id, rec.name, 'in', amt, `${stu.name}님으로부터 입금${memo ? ` (${memo})` : ''}`);
-            saveState(true);
-            closeModal('transferModal');
-            renderAll();
-            showNotice(`${rec.name}님에게 ${formatWon(amt)}을 송금했습니다.`);
+        async function executeStudentTransfer() {
+            if (studentOperationPending) return showNotice('이전 거래를 저장하고 있어요. 잠시 기다려 주세요.');
+            const stu = appState.students.find(s => s.id === appState.loggedInStudentId);
+            if (!stu?.pin) return showNotice('다시 로그인해 주세요.');
+            const recipientId = document.getElementById('transferRecipientSelect').value;
+            if (!recipientId || recipientId === stu.id) return showNotice('받는 친구를 선택해 주세요.');
+            const amount = Math.floor(Number(document.getElementById('transferAmountInput').value));
+            if (!Number.isSafeInteger(amount) || amount <= 0) return showNotice('송금할 금액을 올바르게 입력해 주세요.');
+            const memo = document.getElementById('transferMemoInput').value.trim();
+            const txId = revision();
+            const time = nowShortTime();
+            let recipientName;
+            studentOperationPending = true;
+            try {
+                const saved = await commitLatestState(state => {
+                    const from = currentStudentAccount(state, stu);
+                    const to = state.students.find(s => s.id === recipientId);
+                    if (!to) throw Error('받는 친구의 계좌를 다시 선택해 주세요.');
+                    if (Number(from.balance) < amount) throw Error('잔액이 부족합니다.');
+                    const balance = Number(to.balance) + amount;
+                    if (!Number.isSafeInteger(balance)) throw Error('받는 계좌의 잔액 한도를 넘어요.');
+                    from.balance = Number(from.balance) - amount;
+                    to.balance = balance;
+                    recipientName = to.name;
+                    const detail = memo ? ` (${memo})` : '';
+                    addTx(from.id, from.name, 'out', amount, `${to.name}님에게 송금${detail}`, time, state, `tx_${txId}_out`);
+                    addTx(to.id, to.name, 'in', amount, `${from.name}님으로부터 입금${detail}`, time, state, `tx_${txId}_in`);
+                });
+                if (!saved) return;
+                closeModal('transferModal');
+                renderAll();
+                showNotice(`${recipientName}님에게 ${formatWon(amount)}을 송금했습니다.`);
+            } catch (err) {
+                showNotice(err.message || '송금 내역을 저장하지 못했어요.');
+            } finally {
+                studentOperationPending = false;
+            }
         }
 
         function openSavingsModal() {
@@ -2422,63 +2483,106 @@ service cloud.firestore {
             if (totEl) totEl.textContent = formatWon(maturityPrincipal + interest);
         }
 
-        function executeSubscribeSavings() {
-            const stu = appState.students.find((s) => s.id === appState.loggedInStudentId);
-            if (!stu) return;
+        function currentStudentAccount(state, expected) {
+            const student = state.students.find(s => s.id === expected.id);
+            if (!student?.pin || student.pin !== expected.pin || student.pinVersion !== expected.pinVersion) {
+                throw Error('학생 계좌가 변경됐어요. 다시 로그인해 주세요.');
+            }
+            return student;
+        }
 
-            const amt = Math.floor(Number(document.getElementById('savingsAmountInput')?.value || 0));
-            if (amt < 1000) return showNotice('1,000원 이상 금액을 입력해 주세요.');
-            if (stu.balance < amt) return showNotice('입출금통장 잔액이 부족합니다.');
+        function commitLatestState(apply) {
+            if (cloudSession) {
+                if (cloudSession.pending) {
+                    showNotice('이전 변경 사항을 저장하고 있어요. 잠시 후 다시 시도해 주세요.');
+                    return false;
+                }
+                return pushStateToCloud(false, apply);
+            }
+            if (activeCloudSettings.firebaseConfig) {
+                showNotice('학급 클라우드에 연결한 뒤 다시 시도해 주세요.');
+                return false;
+            }
 
-            const isDep = selectedSavingsProduct === 'deposit';
-            const productName = isDep ? '튼튼 정기예금' : '꿈나무 정기적금';
-            const rate = isDep ? 0.028 : 0.03;
+            const commit = () => {
+                const previous = appState;
+                const latest = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+                const loginId = previous.loggedInStudentId;
+                const staged = structuredClone(latest || previous);
+                apply(staged);
+                staged.loggedInStudentId = loginId;
+                staged.revision = revision();
+                appState = staged;
+                try {
+                    persistLocal();
+                } catch (err) {
+                    appState = previous;
+                    throw err;
+                }
+                return true;
+            };
+            return navigator.locks ? navigator.locks.request(STORAGE_KEY, commit) : commit();
+        }
+
+        let studentOperationPending = false;
+        async function executeSubscribeSavings() {
+            if (studentOperationPending) return showNotice('이전 거래를 저장하고 있어요. 잠시 기다려 주세요.');
+            const stu = appState.students.find(s => s.id === appState.loggedInStudentId);
+            if (!stu?.pin) return;
+            const amount = Math.floor(Number(document.getElementById('savingsAmountInput')?.value || 0));
+            if (!Number.isSafeInteger(amount) || amount < 1000) return showNotice('1,000원 이상 금액을 입력해 주세요.');
+
+            const type = selectedSavingsProduct;
+            const isDeposit = type === 'deposit';
+            const productName = isDeposit ? '튼튼 정기예금' : '꿈나무 정기적금';
+            const rate = isDeposit ? 0.028 : 0.03;
             const months = Number(selectedSavingsTermMonths) || 12;
             const termLabel = months === 12 ? '1년' : `${months}개월`;
-            const today = todayYMD();
-            const maturityDate = addDaysYMD(today, months * DAYS_PER_MONTH);
-
-            stu.balance -= amt;
-            appState.savings.unshift({
-                id: 'sav_' + Date.now(),
-                studentId: stu.id,
-                studentName: stu.name,
-                type: selectedSavingsProduct,
-                productName,
-                rate,
-                termMonths: months,
-                termLabel,
-                monthlyAmount: amt,
-                principal: amt,
-                paidCycles: 1,
-                missedCount: 0,
-                joinedDate: today,
-                lastPaidDate: today,
-                joinedAt: nowShortTime(),
-                maturityDate,
-                status: 'active'
-            });
-
-            addTx(
-                stu.id,
-                stu.name,
-                'out',
-                amt,
-                isDep
-                    ? `${productName} (${termLabel}, 만기 ${maturityDate}) 예치`
-                    : `${productName} (${termLabel}, 만기 ${maturityDate}) 1/${months}회차 가입`
-            );
-            saveState(true);
-            closeModal('savingsModal');
-            renderAll();
-            showNotice(`${productName} (${termLabel}) 가입이 완료되었습니다!`);
+            const operationId = revision();
+            const date = todayYMD();
+            const joinedAt = nowShortTime();
+            const pin = stu.pin;
+            const pinVersion = stu.pinVersion;
+            studentOperationPending = true;
+            try {
+                const saved = await commitLatestState(state => {
+                    const student = state.students.find(s => s.id === stu.id);
+                    if (!student?.pin || student.pin !== pin || student.pinVersion !== pinVersion) {
+                        throw Error('학생 계좌가 변경됐어요. 다시 로그인해 주세요.');
+                    }
+                    if (student.balance < amount) throw Error('입출금통장 잔액이 부족합니다.');
+                    const joinDate = state.lastProcessedDay > date ? state.lastProcessedDay : date;
+                    const maturityDate = addDaysYMD(joinDate, months * DAYS_PER_MONTH);
+                    student.balance = Number(student.balance) - amount;
+                    state.savings.unshift({
+                        id: 'sav_' + operationId, studentId: student.id, studentName: student.name,
+                        type, productName, rate, termMonths: months, termLabel, monthlyAmount: amount,
+                        principal: amount, paidCycles: 1, missedCount: 0, joinedDate: joinDate,
+                        lastPaidDate: joinDate, joinedAt, maturityDate, status: 'active'
+                    });
+                    const detail = isDeposit ? '예치' : `1/${months}회차 가입`;
+                    state.transactions.unshift({
+                        id: 'tx_' + operationId, time: joinedAt, studentId: student.id,
+                        studentName: student.name, direction: 'out', amount,
+                        memo: `${productName} (${termLabel}, 만기 ${maturityDate}) ${detail}`
+                    });
+                    state.transactions = state.transactions.slice(0, 300);
+                });
+                if (!saved) return;
+                closeModal('savingsModal');
+                renderAll();
+                showNotice(`${productName} (${termLabel}) 가입이 완료되었습니다!`);
+            } catch (err) {
+                showNotice(err.message || '예금·적금 가입을 저장하지 못했습니다.');
+            } finally {
+                studentOperationPending = false;
+            }
         }
 
         function openStockModal() {
             const stu = appState.students.find((s) => s.id === appState.loggedInStudentId);
             if (!stu) return;
             ensureStockCostBasis();
-            document.getElementById('stockNewsBanner').textContent = appState.stockNews || '';
             document.getElementById('stockAvailableBalance').textContent = formatWon(stu.balance);
 
             const wrap = document.getElementById('stockMarketCards');
@@ -2490,8 +2594,8 @@ service cloud.firestore {
                         <div class="border border-slate-200 rounded-2xl p-3.5 space-y-2.5 bg-slate-50/40">
                             <div class="flex items-center justify-between">
                                 <div>
-                                    <span class="text-[10px] font-bold text-slate-400">${stk.sector}</span>
-                                    <h4 class="font-extrabold text-slate-800 text-sm">${stk.name}</h4>
+                                    <span class="text-[10px] font-bold text-slate-400">${displayText(stk.sector)}</span>
+                                    <h4 class="font-extrabold text-slate-800 text-sm">${displayText(stk.name)}</h4>
                                 </div>
                                 <div class="text-right">
                                     <p class="font-black text-slate-900 text-sm">${formatWon(stk.price)}</p>
@@ -2503,9 +2607,9 @@ service cloud.firestore {
                             <div class="flex items-center justify-between gap-2">
                                 <span class="text-xs text-slate-500">보유: <strong class="text-slate-800">${owned}주</strong></span>
                                 <div class="flex items-center gap-1.5">
-                                    <input type="number" id="stkQty_${stk.id}" min="1" value="1" class="w-14 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-center bg-white">
-                                    <button type="button" onclick="tradeStock('${stk.id}', 'buy')" class="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-bold">매수</button>
-                                    <button type="button" onclick="tradeStock('${stk.id}', 'sell')" class="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-xs font-bold">매도</button>
+                                    <input type="number" id="stkQty_${displayText(stk.id)}" min="1" value="1" class="w-14 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-center bg-white">
+                                    <button type="button" onclick="tradeStock(${actionId(stk.id)}, 'buy')" class="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-bold">매수</button>
+                                    <button type="button" onclick="tradeStock(${actionId(stk.id)}, 'sell')" class="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-xs font-bold">매도</button>
                                 </div>
                             </div>
                         </div>
@@ -2513,39 +2617,53 @@ service cloud.firestore {
                 })
                 .join('');
             openModal('stockModal');
+            renderNews('exchangeNews');
         }
 
-        function tradeStock(stkId, side) {
-            const stu = appState.students.find((s) => s.id === appState.loggedInStudentId);
-            const stk = appState.stocks.find((x) => x.id === stkId);
-            if (!stu || !stk) return;
-            ensureStockCostBasis();
-            const qty = Math.max(1, Math.floor(Number(document.getElementById(`stkQty_${stkId}`)?.value || 1)));
-            const total = stk.price * qty;
-            if (!stk.holdings) stk.holdings = {};
-            if (!stk.costBasis) stk.costBasis = {};
-            const owned = Number(stk.holdings[stu.id] || 0);
-            const prevCost = Number(stk.costBasis[stu.id] || 0);
+        function applyTrade(state, trade) {
+            const {studentId, stockId, qty, side, price, pin, pinVersion, txId, time} = trade;
+            const stu = state.students.find(s => s.id === studentId);
+            const stk = state.stocks.find(s => s.id === stockId);
+            if (!stu?.pin || stu.pin !== pin || stu.pinVersion !== pinVersion || stk?.price !== price) throw Error('계좌 또는 주가가 바뀌었어요. 다시 확인해 주세요.');
+            const total = price * qty;
+            if (!Number.isSafeInteger(qty) || qty < 1 || !Number.isSafeInteger(total) || total <= 0) throw Error('올바른 수량을 입력해 주세요.');
+            stk.holdings ??= {};
+            stk.costBasis ??= {};
+            const owned = Number(stk.holdings[studentId] || 0);
+            const cost = Number(stk.costBasis[studentId] ?? owned * price);
+            const buy = side === 'buy';
+            if (buy && stu.balance < total) throw Error('잔액이 부족합니다.');
+            if (!buy && owned < qty) throw Error('보유 주식이 부족합니다.');
+            stu.balance = Number(stu.balance) + (buy ? -total : total);
+            stk.holdings[studentId] = buy ? owned + qty : owned - qty;
+            stk.costBasis[studentId] = buy ? cost + total : Math.round(cost / owned * (owned - qty));
+            state.transactions.unshift({id: txId, time, studentId, studentName: stu.name, direction: buy ? 'out' : 'in',
+                amount: total, memo: `${stk.name} ${qty}주 ${buy ? '매수' : '매도'}`});
+            state.transactions = state.transactions.slice(0, 300);
+        }
 
-            if (side === 'buy') {
-                if (stu.balance < total) return showNotice('잔액이 부족합니다.');
-                stu.balance -= total;
-                stk.holdings[stu.id] = owned + qty;
-                stk.costBasis[stu.id] = prevCost + total;
-                addTx(stu.id, stu.name, 'out', total, `${stk.name} ${qty}주 매수`);
-            } else {
-                if (owned < qty) return showNotice('보유 주식이 부족합니다.');
-                const avgCost = owned > 0 ? prevCost / owned : stk.price;
-                const remainingQty = owned - qty;
-                stu.balance += total;
-                stk.holdings[stu.id] = remainingQty;
-                stk.costBasis[stu.id] = remainingQty > 0 ? Math.max(0, Math.round(avgCost * remainingQty)) : 0;
-                addTx(stu.id, stu.name, 'in', total, `${stk.name} ${qty}주 매도`);
+        async function tradeStock(stkId, side) {
+            if (studentOperationPending) return showNotice('이전 거래를 저장하고 있어요. 잠시 기다려 주세요.');
+            const stu = appState.students.find(s => s.id === appState.loggedInStudentId);
+            const stk = appState.stocks.find(s => s.id === stkId);
+            if (!stu?.pin || !stk) return;
+            const qty = Number(document.getElementById(`stkQty_${stkId}`)?.value || 1);
+            const trade = {
+                studentId: stu.id, stockId: stk.id, qty, side, price: stk.price,
+                pin: stu.pin, pinVersion: stu.pinVersion, txId: 'tx_' + revision(), time: nowShortTime()
+            };
+            studentOperationPending = true;
+            try {
+                if (!await commitLatestState(state => applyTrade(state, trade))) return;
+                if (appState.loggedInStudentId !== stu.id) return;
+                renderAll();
+                if (!document.getElementById('stockModal').classList.contains('hidden')) openStockModal();
+                showNotice(`${stk.name} ${qty}주 ${side === 'buy' ? '매수' : '매도'} 완료`);
+            } catch (err) {
+                showNotice(err.message || '주식 거래를 저장하지 못했습니다.');
+            } finally {
+                studentOperationPending = false;
             }
-            saveState(true);
-            openStockModal();
-            renderStudentView();
-            showNotice(`${stk.name} ${qty}주 ${side === 'buy' ? '매수' : '매도'} 완료`);
         }
 
         function openQrOrRequestModal() {
@@ -2585,26 +2703,39 @@ service cloud.firestore {
             document.getElementById('adminMemo').value = memo;
         }
 
-        function executeAdminTransaction() {
-            const target = document.getElementById('adminTargetStudent')?.value || 'ALL';
-            const amt = Math.floor(Number(document.getElementById('adminAmount')?.value || 0));
-            const memo = (document.getElementById('adminMemo')?.value || '').trim() || (adminActionType === 'deposit' ? '학급 입금' : '학급 출금');
-            if (amt <= 0) return showNotice('금액을 1원 이상 입력해 주세요.');
-
-            const targets = target === 'ALL' ? appState.students : appState.students.filter((s) => s.id === target);
-            targets.forEach((stu) => {
-                if (adminActionType === 'deposit') {
-                    stu.balance += amt;
-                    addTx(stu.id, stu.name, 'in', amt, memo);
-                } else {
-                    const actual = Math.min(stu.balance, amt);
-                    stu.balance -= actual;
-                    addTx(stu.id, stu.name, 'out', actual, memo);
-                }
-            });
-            saveState(true);
-            renderTeacherView();
-            showNotice(`${target === 'ALL' ? '전체 학생' : targets[0].name} ${formatWon(amt)} 처리 완료`);
+        let adminTransactionPending = false;
+        async function executeAdminTransaction() {
+            if (adminTransactionPending) return;
+            const target = document.getElementById('adminTargetStudent').value;
+            const amount = Math.floor(Number(document.getElementById('adminAmount').value));
+            if (!Number.isSafeInteger(amount) || amount <= 0) return showNotice('금액을 1원 이상 입력해 주세요.');
+            const isDeposit = adminActionType === 'deposit';
+            const memo = document.getElementById('adminMemo').value.trim() || (isDeposit ? '학급 입금' : '학급 출금');
+            const time = nowShortTime();
+            let message;
+            adminTransactionPending = true;
+            try {
+                if (!await commitLatestState(state => {
+                    const targets = target === 'ALL' ? state.students : state.students.filter(s => s.id === target);
+                    if (!targets.length) throw Error('학생을 다시 선택해 주세요.');
+                    for (const student of targets) {
+                        const balance = Number(student.balance);
+                        const actual = isDeposit ? amount : Math.min(balance, amount);
+                        const next = balance + (isDeposit ? actual : -actual);
+                        if (!Number.isSafeInteger(next) || next < 0) throw Error('학생 잔액을 처리할 수 없어요.');
+                        student.balance = next;
+                        if (actual) addTx(student.id, student.name, isDeposit ? 'in' : 'out', actual, memo, time, state);
+                        if (target !== 'ALL') message = `${student.name} 학생에게 ${formatWon(actual)} ${isDeposit ? '입금' : '출금'}했습니다.`;
+                    }
+                    if (target === 'ALL') message = `${targets.length}명 학생의 ${isDeposit ? '입금' : '출금'}을 처리했습니다.`;
+                })) return;
+                renderTeacherView();
+                showNotice(message);
+            } catch (err) {
+                showNotice(err.message || '입출금 내역을 저장하지 못했어요.');
+            } finally {
+                adminTransactionPending = false;
+            }
         }
 
         function payDemandDepositInterest() {
@@ -2624,7 +2755,7 @@ service cloud.firestore {
         }
 
         function simulateOneRealDay() {
-            appState.lastProcessedDay = addDaysYMD(appState.lastProcessedDay || todayYMD(), -1);
+            appState.simulationDays = Number(appState.simulationDays || 0) + 1;
             checkRealDayPass();
             renderTeacherView();
             showNotice('하루(한 달) 경과 처리를 실행했습니다. 적금 자동 출금 및 거래 기록을 확인해 보세요.');
@@ -2699,48 +2830,272 @@ service cloud.firestore {
 
         function fillStockNewsPreset(stkId, rate, headline) {
             document.getElementById('adminStockTarget').value = stkId;
+            document.getElementById('adminStockChangeRate').dataset.edited = '1';
             document.getElementById('adminStockChangeRate').value = String(rate);
             document.getElementById('adminStockNewsInput').value = headline;
         }
 
-        function executeStockMarketUpdate() {
-            const stkId = document.getElementById('adminStockTarget')?.value;
-            const rate = Number(document.getElementById('adminStockChangeRate')?.value || 0);
-            const news = (document.getElementById('adminStockNewsInput')?.value || '').trim();
-            const stk = appState.stocks.find((s) => s.id === stkId);
-            if (!stk) return;
+        const seoulDay = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0,10);
+        const percent = n => (n > 0 ? '+' : '') + Number(n).toFixed(2) + '%';
 
-            stk.price = Math.max(500, Math.round(stk.price * (1 + rate / 100)));
-            stk.changeRate = rate;
-            if (news) appState.stockNews = news;
-            saveState(true);
-            renderTeacherView();
-            showNotice(`${stk.name} 주가(${rate >= 0 ? '+' : ''}${rate}%) 및 속보가 반영되었습니다.`);
+        function selectedRealQuote() {
+            const id = document.getElementById('adminStockTarget').value;
+            const record = appState.stocks.find(stock => stock.id === id)?.realQuote;
+            return record?.date === seoulDay() ? record : null;
         }
 
-        function syncRealKoreanStockMarket() {
-            appState.stocks.forEach((stk, idx) => {
-                const delta = idx % 2 === 0 ? 1.5 : -0.8;
-                stk.price = Math.max(500, Math.round(stk.price * (1 + delta / 100)));
-                stk.changeRate = delta;
-            });
-            appState.stockNews = '실제 한국 증시(KOSPI) 등락률이 우리반 종목에 반영되었습니다.';
-            saveState(true);
-            renderTeacherView();
-            showNotice('실제 한국 증시 등락률이 반영되었습니다.');
+        function renderRealStockRates(selectRate = false) {
+            const today = seoulDay();
+            const applied = appState.stocks.filter(stock => stock.realQuote?.date === today).length;
+            const status = document.getElementById('realStockRatesStatus');
+            status.textContent = applied ? `오늘 ${applied}/${appState.stocks.length}개 반영` : '종목별 등락률 반영';
+            const choice = document.getElementById('realStockRateChoice');
+            const select = document.getElementById('adminStockChangeRate');
+            const quote = selectedRealQuote();
+            choice.hidden = !quote;
+            choice.disabled = !quote;
+            if (quote) {
+                choice.textContent = `${quote.company} ${percent(quote.rate)} (반영됨)`;
+                if (selectRate || !select.dataset.edited) select.value = 'actual';
+            } else if (select.value === 'actual') {
+                select.value = '10';
+            }
         }
 
-        function applyManualKospiRate() {
-            const r = Number(document.getElementById('manualKospiRateInput')?.value);
-            if (Number.isNaN(r)) return showNotice('등락률 숫자를 입력해 주세요.');
+        function renderMarketPrices(id) {
+            const rows = document.getElementById(id);
+            rows.replaceChildren();
+            for (const stock of appState.stocks) {
+                const row = document.createElement('tr');
+                const name = document.createElement('th');
+                name.scope = 'row';
+                name.className = 'py-2 text-left font-semibold';
+                name.textContent = stock.name;
+                const price = document.createElement('td');
+                price.className = 'py-2 pl-2 text-right font-bold tabular-nums whitespace-nowrap';
+                price.textContent = formatWon(stock.price);
+                const rate = Number(stock.changeRate || 0);
+                const change = document.createElement('td');
+                const color = rate > 0 ? 'text-rose-700' : rate < 0 ? 'text-blue-700' : 'text-slate-600';
+                change.className = `py-2 pl-2 text-right font-semibold tabular-nums whitespace-nowrap ${color}`;
+                change.textContent = percent(rate);
+                row.append(name, price, change);
+                rows.append(row);
+            }
+        }
+
+        // 모의 종목과 참고할 실제 기업을 연결한다.
+        const listedCompanies = Object.freeze({
+            stk_1: {code: '005930', name: '삼성전자'},
+            stk_2: {code: '005380', name: '현대차'},
+            stk_3: {code: '035420', name: '네이버'},
+            stk_4: {code: '003230', name: '삼양식품'},
+            stk_5: {code: '068270', name: '셀트리온'}
+        });
+        const companyPage = (company, tab) =>
+            `https://m.stock.naver.com/domestic/stock/${company.code}/${tab}`;
+
+        function companyLink(company, tab, text) {
+            const link = document.createElement('a');
+            link.className = 'text-xs font-semibold text-sky-300 underline underline-offset-2';
+            link.href = companyPage(company, tab);
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = text;
+            return link;
+        }
+
+        function renderNews(id) {
+            const box = document.getElementById(id);
+            box.replaceChildren();
+            for (const stock of appState.stocks) {
+                const company = listedCompanies[stock.id];
+                const headline = stock.priceHeadline ? '' : stock.headline;
+                if (!company && !headline) continue;
+                const row = document.createElement('article');
+                row.className = 'space-y-2 py-3';
+                const name = document.createElement('h5');
+                name.className = 'text-xs font-bold text-white';
+                name.textContent = stock.name;
+                row.append(name);
+                if (headline) {
+                    const classroom = document.createElement('p');
+                    classroom.className = 'break-words rounded-lg bg-slate-900 px-2.5 py-2 text-xs leading-relaxed text-emerald-200';
+                    classroom.textContent = '우리 반 뉴스 · ' + headline;
+                    row.append(classroom);
+                }
+                if (company) {
+                    row.append(companyLink(company, 'news', `${company.name} 관련 뉴스 보기 ↗`));
+                }
+                box.append(row);
+            }
+        }
+
+        let publishing = false;
+        async function executeStockMarketUpdate() {
+            if (publishing) return;
+            const id = document.getElementById('adminStockTarget').value;
+            const choice = document.getElementById('adminStockChangeRate');
+            const input = document.getElementById('adminStockNewsInput');
+            const stk = appState.stocks.find(s => s.id === id);
+            const alreadyApplied = choice.value === 'actual';
+            const actualQuote = selectedRealQuote();
+            if (alreadyApplied && !actualQuote) {
+                renderRealStockRates();
+                return showNotice('오늘의 등락률을 먼저 불러와 주세요.');
+            }
+            const rate = alreadyApplied ? actualQuote.rate : Number(choice.value);
+            if (!stk || !choice.value || !Number.isFinite(rate)) return showNotice('대상 종목과 등락률을 선택해 주세요.');
+            publishing = true;
+            try {
+                if (!alreadyApplied) {
+                    stk.price = Math.max(500, Math.round(stk.price * (1 + rate / 100)));
+                    stk.changeRate = rate;
+                }
+                for (const item of appState.stocks) {
+                    if (item !== stk && item.headline && !item.priceHeadline) continue;
+                    const text = item === stk ? input.value.trim() : '';
+                    item.priceHeadline = !text;
+                    item.headline = text || `현재 주가 ${formatWon(item.price)} (${percent(item.changeRate)})`;
+                }
+                appState.stockNews = stk.name + ' · ' + stk.headline;
+                if (!await saveState(true)) return;
+                input.value = '';
+                renderTeacherView();
+                showNotice(`${stk.name} 등 ${appState.stocks.length}개 종목의 뉴스를 발표했습니다.`);
+            } finally { publishing = false; }
+        }
+
+        function applyCompanyQuotes(state, quotes, today) {
+            let updated = 0;
+            for (const stock of state.stocks) {
+                const quote = Object.hasOwn(quotes, stock.id) ? quotes[stock.id] : null;
+                if (!quote || quote.date !== today || stock.realQuote?.date >= today) continue;
+                const {rate, company} = quote;
+                if (!Number.isFinite(rate) || Math.abs(rate) > 100 || typeof company !== 'string') continue;
+                stock.price = Math.max(500, Math.round(stock.price * (1 + rate / 100)));
+                stock.changeRate = rate;
+                stock.realQuote = {date: today, rate, company};
+                if (stock.priceHeadline) stock.headline = `현재 주가 ${formatWon(stock.price)} (${percent(rate)})`;
+                updated++;
+            }
+            return updated;
+        }
+
+        function openCompanyRateEntry() {
+            if (document.getElementById('teacherView').classList.contains('hidden')) return;
+            const panel = document.getElementById('companyRateEntry');
+            const rows = document.getElementById('companyRateRows');
+            const today = seoulDay();
+            document.getElementById('companyRateDate').textContent = `반영일 ${today} (한국 시간)`;
+            rows.replaceChildren();
+            for (const stock of appState.stocks) {
+                const company = listedCompanies[stock.id];
+                if (!company) continue;
+                const row = document.createElement('div');
+                row.className = 'flex items-center justify-between gap-2 border-b border-slate-700 py-2';
+                const details = document.createElement('div');
+                const label = document.createElement('label');
+                label.htmlFor = `companyRate_${stock.id}`;
+                label.className = 'block text-xs font-bold text-white';
+                label.textContent = stock.name;
+                details.append(label, companyLink(company, 'total', `${company.name} 시세 ↗`));
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.id = label.htmlFor;
+                input.dataset.stockId = stock.id;
+                input.inputMode = 'decimal';
+                input.step = 'any';
+                input.min = '-100';
+                input.max = '100';
+                input.placeholder = '등락률 %';
+                input.className = 'w-24 min-w-0 rounded-lg border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white';
+                if (stock.realQuote?.date === today) {
+                    input.value = stock.realQuote.rate;
+                    input.disabled = true;
+                    input.title = '오늘 반영 완료';
+                }
+                row.append(details, input);
+                rows.append(row);
+            }
+            panel.hidden = false;
+            panel.dataset.date = today;
+        }
+
+        let savingCompanyRates = false;
+        async function saveCompanyRateEntry() {
+            if (savingCompanyRates || document.getElementById('teacherView').classList.contains('hidden')) return;
+            const panel = document.getElementById('companyRateEntry');
+            const date = seoulDay();
+            if (panel.dataset.date !== date) {
+                openCompanyRateEntry();
+                return showNotice('날짜가 바뀌었어요. 오늘의 등락률을 확인해 주세요.');
+            }
+            const quotes = Object.create(null);
+            for (const input of document.querySelectorAll('#companyRateRows input:not(:disabled)')) {
+                if (!input.validity.valid) {
+                    input.reportValidity();
+                    return;
+                }
+                if (input.value.trim() === '') continue;
+                const company = listedCompanies[input.dataset.stockId];
+                if (!company || !Number.isFinite(input.valueAsNumber)) continue;
+                quotes[input.dataset.stockId] = {date, company: company.name, rate: input.valueAsNumber};
+            }
+            if (!Object.keys(quotes).length) return showNotice('아직 반영하지 않은 종목의 등락률을 입력해 주세요.');
+
+            savingCompanyRates = true;
+            try {
+                let updated = 0;
+                if (!await commitLatestState(state => {
+                    updated = applyCompanyQuotes(state, quotes, date);
+                })) return;
+                renderTeacherView();
+                renderRealStockRates(true);
+                openCompanyRateEntry();
+                showNotice(updated ? `${updated}개 종목의 등락률을 반영했어요.` : '오늘 이미 반영된 종목이에요.');
+            } catch (error) {
+                console.warn(error);
+                showNotice('등락률을 저장하지 못했어요.');
+            } finally {
+                savingCompanyRates = false;
+            }
+        }
+
+        function applyManualStockRate() {
+            const raw = document.getElementById('manualStockRateInput').value.trim();
+            if (!raw) return showNotice('등락률 숫자를 입력해 주세요.');
+            const r = Number(raw);
+            if (!Number.isFinite(r) || Math.abs(r) > 100) return showNotice('등락률은 -100%부터 100%까지 입력해 주세요.');
             appState.stocks.forEach((stk) => {
                 stk.price = Math.max(500, Math.round(stk.price * (1 + r / 100)));
                 stk.changeRate = r;
+                if (stk.priceHeadline) stk.headline = `현재 주가 ${formatWon(stk.price)} (${percent(r)})`;
             });
-            appState.stockNews = `코스피 등락률 ${r >= 0 ? '+' : ''}${r}%가 전체 종목에 반영되었습니다.`;
+            appState.stockNews = `수동 등락률 ${r >= 0 ? '+' : ''}${r}%가 전체 종목에 반영되었습니다.`;
             saveState(true);
             renderTeacherView();
             showNotice(`전체 종목에 ${r >= 0 ? '+' : ''}${r}% 반영 완료`);
+        }
+
+        async function resetStudentPin(id) {
+            if (document.getElementById('teacherView').classList.contains('hidden')) return;
+            const stu = appState.students.find(s => s.id === id);
+            if (!stu || !confirm(`${stu.name} (${stu.accountNo}) 학생의 비밀번호를 초기화할까요? 다음 로그인 때 학생이 직접 설정합니다.`)) return;
+            try {
+                if (!await commitLatestState(state => {
+                    const student = state.students.find(s => s.id === id);
+                    if (!student) throw Error('학생을 다시 선택해 주세요.');
+                    student.pin = '';
+                    student.pinVersion = (Number(student.pinVersion) || 0) + 1;
+                })) return;
+            } catch (err) {
+                return showNotice(err.message || '비밀번호를 초기화하지 못했어요.');
+            }
+            if (appState.loggedInStudentId === id) appState.loggedInStudentId = null;
+            saveState(false);
+            renderTeacherView();
+            window.alert(`${stu.name} 학생의 비밀번호가 초기화되었습니다.`);
         }
 
         function renderTeacherView() {
@@ -2749,15 +3104,20 @@ service cloud.firestore {
             if (targetSel) {
                 targetSel.innerHTML =
                     `<option value="ALL">📢 우리반 학생 전체 (일괄 처리)</option>` +
-                    appState.students.map((s) => `<option value="${s.id}">${s.name} (${formatWon(s.balance)})</option>`).join('');
+                    appState.students.map((s) => `<option value="${displayText(s.id)}">${displayText(s.name)} (${formatWon(s.balance)})</option>`).join('');
             }
 
+            renderMarketPrices('teacherPriceRows');
+            renderNews('teacherNews');
             const stkSel = document.getElementById('adminStockTarget');
             if (stkSel) {
+                const selected = stkSel.value;
                 stkSel.innerHTML = appState.stocks
-                    .map((s) => `<option value="${s.id}">${s.name} (${formatWon(s.price)})</option>`)
+                    .map((s) => `<option value="${displayText(s.id)}">${displayText(s.name)} (${formatWon(s.price)})</option>`)
                     .join('');
+                if (appState.stocks.some(s=>s.id === selected)) stkSel.value = selected;
             }
+            renderRealStockRates();
 
             const bulkDateInp = document.getElementById('bulkMaturityDateInput');
             if (bulkDateInp && !bulkDateInp.value) {
@@ -2776,24 +3136,24 @@ service cloud.firestore {
                             <div class="bg-white rounded-xl border border-amber-200 p-3 space-y-2">
                                 <div class="flex items-center justify-between text-xs">
                                     <div>
-                                        <strong class="text-slate-900">${s.studentName}</strong>
+                                        <strong class="text-slate-900">${displayText(s.studentName)}</strong>
                                         <span class="mx-1 text-slate-400">·</span>
-                                        <strong class="text-blue-600">${s.productName}</strong>
-                                        <span class="ml-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-bold">${s.termLabel || '1년'}</span>
+                                        <strong class="text-blue-600">${displayText(s.productName)}</strong>
+                                        <span class="ml-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-bold">${displayText(s.termLabel || '1년')}</span>
                                     </div>
                                     <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">진행 중</span>
                                 </div>
                                 <div class="text-[11px] text-slate-500">
-                                    원금 <strong>${formatWon(s.principal)}</strong> · 가입일: ${s.joinedDate || s.joinedAt} · 만기일: <strong>${s.maturityDate}</strong>
+                                    원금 <strong>${formatWon(s.principal)}</strong> · 가입일: ${displayText(s.joinedDate || s.joinedAt)} · 만기일: <strong>${displayText(s.maturityDate)}</strong>
                                     ${s.missedCount > 0 ? `<span class="text-rose-600 font-bold"> (미납 ${s.missedCount}회)</span>` : ''}
                                 </div>
                                 <div class="flex items-center justify-between gap-2 pt-1">
                                     <div class="flex items-center gap-1.5">
                                         <span class="text-[11px] font-bold text-slate-600">만기일:</span>
-                                        <input type="date" id="savMatInput_${s.id}" value="${s.maturityDate}" class="border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-bold">
-                                        <button type="button" onclick="saveSingleMaturityDate('${s.id}')" class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold">만기일 저장</button>
+                                        <input type="date" id="savMatInput_${displayText(s.id)}" value="${displayText(s.maturityDate)}" class="border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-bold">
+                                        <button type="button" onclick="saveSingleMaturityDate(${actionId(s.id)})" class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold">만기일 저장</button>
                                     </div>
-                                    <button type="button" onclick="matureSingleSavings('${s.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-extrabold">즉시 만기</button>
+                                    <button type="button" onclick="matureSingleSavings(${actionId(s.id)})" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-extrabold">즉시 만기</button>
                                 </div>
                             </div>
                         `
@@ -2809,10 +3169,13 @@ service cloud.firestore {
                         (s) => `
                         <div class="py-2.5 flex items-center justify-between text-xs">
                             <div>
-                                <span class="font-bold text-slate-800">${s.name}</span>
-                                <span class="text-[11px] text-slate-400 ml-1.5">${s.accountNo}</span>
+                                <span class="font-bold text-slate-800">${displayText(s.name)}</span>
+                                <span class="text-[11px] text-slate-400 ml-1.5">${displayText(s.accountNo)}</span>
                             </div>
-                            <span class="font-black text-slate-900">${formatWon(s.balance)}</span>
+                            <div class="flex items-center gap-2">
+                                    <span class="font-black text-slate-900">${formatWon(s.balance)}</span>
+                                    <button type="button" onclick="resetStudentPin(${actionId(s.id)})" class="shrink-0 rounded-lg bg-blue-50 px-2 py-1.5 text-[11px] font-bold text-blue-700 hover:bg-blue-100">비밀번호 초기화</button>
+                                </div>
                         </div>
                     `
                     )
@@ -2830,8 +3193,8 @@ service cloud.firestore {
                             (t) => `
                             <div class="py-2 flex items-center justify-between text-xs gap-2">
                                 <div class="min-w-0">
-                                    <strong class="text-slate-800">${t.studentName}</strong>
-                                    <span class="text-slate-500 ml-1 truncate">${t.memo}</span>
+                                    <strong class="text-slate-800">${displayText(t.studentName)}</strong>
+                                    <span class="text-slate-500 ml-1 truncate">${displayText(t.memo)}</span>
                                 </div>
                                 <span class="font-bold shrink-0 ${t.direction === 'in' ? 'text-emerald-600' : 'text-rose-600'}">
                                     ${t.direction === 'in' ? '+' : '-'}${formatWon(t.amount)}
@@ -2890,20 +3253,32 @@ service cloud.firestore {
                 return showNotice('apiKey와 projectId가 포함된 Firebase 웹 앱 설정을 입력해 주세요.');
             }
 
-            activeCloudSettings = { roomCode, firebaseConfig: parsedCfg };
-            try {
-                localStorage.setItem(CLOUD_SETTINGS_KEY, JSON.stringify(activeCloudSettings));
-            } catch (_) {}
+            if (!await connectToSelectedRoom({roomCode, firebaseConfig: parsedCfg})) return;
             closeModal('cloudSettingsModal');
-            updateSyncBadge(`클라우드 연결 중 (${roomCode})...`, true);
-            showNotice(`'${roomCode}' 방에 클라우드 연결을 시도하고 있습니다...`);
-            await initCloudSync();
-            await pushStateToCloud(true);
+            showNotice(`'${roomCode}' 방에 연결했습니다.`);
+        }
+
+        async function connectToSelectedRoom(settings) {
+            if (connectingCloud) {
+                showNotice('클라우드 연결 중이에요. 잠시 기다려 주세요.');
+                return false;
+            }
+            activeCloudSettings = settings;
+            const url = new URL(window.location.href);
+            url.searchParams.delete('room');
+            url.searchParams.delete('fb');
+            history.replaceState(null, '', url);
+            try { localStorage.setItem(CLOUD_SETTINGS_KEY, JSON.stringify(settings)); }
+            catch (_) {}
+            updateSyncBadge(`클라우드 연결 중 (${settings.roomCode})...`, true);
+            const connected = await initCloudSync(settings);
+            if (!connected) showNotice('클라우드 연결에 실패했어요. 방 코드와 Firebase 설정을 확인해 주세요.');
+            return connected;
         }
 
         function forcePushStateToCloud() {
             saveState(false);
-            if (!cloudDocRef) {
+            if (!cloudSession) {
                 showNotice('먼저 [클라우드 DB 설정]에서 Firebase를 연결해 주세요.');
                 return;
             }
@@ -2916,19 +3291,13 @@ service cloud.firestore {
                 return;
             }
             updateSyncBadge('최신 클라우드 데이터 불러오는 중...', true);
-            await initCloudSync();
-            showNotice('최신 클라우드 데이터와 동기화했습니다.');
+            const connected = await initCloudSync();
+            showNotice(connected ? '최신 클라우드 데이터와 동기화했습니다.' : '클라우드 데이터를 불러오지 못했어요. 연결 상태를 확인해 주세요.');
         }
 
-        function exportBackupJson() {
+        async function exportBackupJson() {
             try {
-                const jsonText = JSON.stringify(appState);
-                const temp = document.createElement('textarea');
-                temp.value = jsonText;
-                document.body.appendChild(temp);
-                temp.select();
-                document.execCommand('copy');
-                document.body.removeChild(temp);
+                await copyToClipboard(JSON.stringify(appState));
                 showNotice('학급 전체 백업 데이터가 클립보드에 복사되었습니다.');
             } catch (_) {
                 showNotice('백업 데이터 복사에 실패했습니다.');
@@ -2939,7 +3308,7 @@ service cloud.firestore {
             openRestoreDataModal();
         }
 
-        function copyClassShareLink() {
+        async function copyClassShareLink() {
             const currentSettings = parseCloudSettingsFromUrlAndStorage();
             if (!currentSettings.firebaseConfig || !currentSettings.firebaseConfig.projectId) {
                 showNotice('먼저 [클라우드 DB 설정]에서 Firebase 설정을 저장한 뒤 복사해 주세요.');
@@ -2958,29 +3327,16 @@ service cloud.firestore {
             const encodedFb = btoa(binaryStr);
             baseUrl.searchParams.set('fb', encodedFb);
 
-            const shareUrl = baseUrl.toString();
-            const temp = document.createElement('textarea');
-            temp.value = shareUrl;
-            document.body.appendChild(temp);
-            temp.select();
-            document.execCommand('copy');
-            document.body.removeChild(temp);
-            showNotice('디벗·폰·PC 자동 연결용 배포 링크가 복사되었습니다! 이 링크로 접속해 주세요.');
+            try {
+                await copyToClipboard(baseUrl.toString());
+                showNotice('디벗·폰·PC 자동 연결용 배포 링크가 복사되었습니다! 이 링크로 접속해 주세요.');
+            } catch (_) {
+                showNotice('배포 링크를 복사하지 못했어요.');
+            }
         }
 
         function copyAllBankBackupData() {
-            try {
-                const payload = JSON.stringify(appState);
-                const temp = document.createElement('textarea');
-                temp.value = payload;
-                document.body.appendChild(temp);
-                temp.select();
-                document.execCommand('copy');
-                document.body.removeChild(temp);
-                showNotice('학생 명단·비번·잔액 등 전체 백업 코드가 복사되었습니다.');
-            } catch (_) {
-                showNotice('백업 코드 복사에 실패했습니다.');
-            }
+            return exportBackupJson();
         }
 
         function openRestoreDataModal() {
@@ -2989,31 +3345,44 @@ service cloud.firestore {
             openModal('restoreDataModal');
         }
 
-        function applyRestoredBankData() {
+        async function replaceClassbook(state) {
+            if (!await commitLatestState(latest => {
+                for (const key of Object.keys(latest)) delete latest[key];
+                Object.assign(latest, state, {loggedInStudentId: null});
+            })) return false;
+            appState.loggedInStudentId = null;
+            saveState(false);
+            renderAll();
+            return true;
+        }
+
+        async function applyRestoredBankData() {
             const raw = (document.getElementById('restoreDataTextarea')?.value || '').trim();
             if (!raw) return showNotice('백업 코드를 붙여넣어 주세요.');
-
+            let parsed;
             try {
-                const parsed = JSON.parse(raw);
-                if (!parsed || !Array.isArray(parsed.students)) {
-                    return showNotice('올바른 백업 데이터 형식이 아닙니다.');
-                }
-                appState = {
-                    ...getInitialState(),
-                    ...parsed,
-                    students: parsed.students,
-                    savings: Array.isArray(parsed.savings) ? parsed.savings : [],
-                    stocks: Array.isArray(parsed.stocks) ? parsed.stocks : getInitialState().stocks,
-                    transactions: Array.isArray(parsed.transactions) ? parsed.transactions : []
-                };
-                ensureStockCostBasis();
-                normalizeSavingsRecords();
-                saveState(true);
-                closeModal('restoreDataModal');
-                renderTeacherView();
-                showNotice(`${appState.students.length}명 학생 데이터가 복원되었습니다.`);
+                parsed = JSON.parse(raw);
             } catch (_) {
-                showNotice('백업 코드를 읽을 수 없습니다. 복붙이 누락됐는지 확인해 주세요.');
+                return showNotice('백업 코드를 읽지 못했어요. 전체 코드를 붙여넣어 주세요.');
+            }
+            const records = value => Array.isArray(value) && value.every(row => row && typeof row === 'object' && !Array.isArray(row));
+            if (!records(parsed?.students) || !parsed.students.length ||
+                !['savings','stocks','transactions'].every(key => parsed[key] == null || records(parsed[key]))) {
+                return showNotice('올바른 학급 백업 데이터 형식이 아닙니다.');
+            }
+            const initial = getInitialState();
+            try {
+                const restored = {
+                    ...initial, ...parsed,
+                    savings: parsed.savings || [],
+                    stocks: parsed.stocks?.length ? parsed.stocks : initial.stocks.map(stock => ({...stock, holdings: {}, costBasis: {}})),
+                    transactions: parsed.transactions || []
+                };
+                if (!await replaceClassbook(restored)) return;
+                closeModal('restoreDataModal');
+                showNotice(`${restored.students.length}명 학생 데이터가 복원되었습니다.`);
+            } catch (_) {
+                showNotice('백업 데이터를 저장하지 못했어요.');
             }
         }
 
@@ -3035,20 +3404,16 @@ service cloud.firestore {
             openModal('resetConfirmModal');
         }
 
-        function confirmResetAllData() {
-            localStorage.removeItem(STORAGE_KEY);
-            localStorage.removeItem(ROSTER_BACKUP_KEY);
-            appState = getInitialState();
-            ensureDataIntegrity();
-            saveState(true);
-            closeModal('resetConfirmModal');
-            const teacherView = document.getElementById('teacherView');
-            if (teacherView && !teacherView.classList.contains('hidden')) {
-                renderTeacherView();
-            } else {
-                renderAll();
+        async function confirmResetAllData() {
+            try {
+                const initial = getInitialState();
+                initial.lastProcessedDay = seoulDay();
+                if (!await replaceClassbook(initial)) return;
+                closeModal('resetConfirmModal');
+                showNotice('전체 데이터가 초기화되었습니다.');
+            } catch (_) {
+                showNotice('전체 데이터를 초기화하지 못했어요.');
             }
-            showNotice('전체 데이터가 초기화되었습니다.');
         }
 
         function openAddStudentModal() {
@@ -3057,24 +3422,35 @@ service cloud.firestore {
             openModal('addStudentModal');
         }
 
-        function confirmAddSingleStudent() {
+        async function confirmAddSingleStudent() {
             const name = (document.getElementById('addStudentNameInput')?.value || '').trim();
             const bal = Math.max(0, Math.floor(Number(document.getElementById('addStudentBalanceInput')?.value || 50000)));
             if (!name) return showNotice('학생 이름을 입력해 주세요.');
-            const idx = appState.students.length + 1;
-            const stu = {
-                id: 'stu_' + Date.now(),
-                name,
-                accountNo: `1004-52-${String(idx).padStart(4, '0')}`,
-                pin: '1111',
-                balance: bal
-            };
-            appState.students.push(stu);
-            addTx(stu.id, stu.name, 'in', bal, '계좌 개설 초기 지원금');
-            saveState(true);
-            closeModal('addStudentModal');
-            renderTeacherView();
-            showNotice(`${name} 학생 계좌가 개설되었습니다.`);
+            if (!Number.isSafeInteger(bal)) return showNotice('시작 잔액을 올바르게 입력해 주세요.');
+            await registerStudents([name], bal, false, 'addStudentModal');
+        }
+
+        async function registerStudents(names, balance, replace, modal) {
+            try {
+                if (!await commitLatestState(state => {
+                    if (replace) state.students = [];
+                    const used = new Set(state.students.map(s => s.accountNo));
+                    let next = 1;
+                    for (const name of names) {
+                        let accountNo;
+                        do { accountNo = `1004-52-${String(next++).padStart(4, '0')}`; } while (used.has(accountNo));
+                        used.add(accountNo);
+                        const student = {id: 'stu_' + revision(), name, accountNo, pin: '', balance};
+                        state.students.push(student);
+                        addTx(student.id, name, 'in', balance, '계좌 개설 초기 지원금', null, state);
+                    }
+                })) return;
+                closeModal(modal);
+                renderTeacherView();
+                showNotice(names.length === 1 ? `${names[0]} 학생 계좌가 개설되었습니다.` : `${names.length}명의 학생 계좌가 등록되었습니다.`);
+            } catch (err) {
+                showNotice(err.message || '학생 계좌를 저장하지 못했어요.');
+            }
         }
 
         function openBulkStudentModal() {
@@ -3082,30 +3458,15 @@ service cloud.firestore {
             openModal('bulkStudentModal');
         }
 
-        function confirmBulkStudents() {
+        async function confirmBulkStudents() {
             const raw = document.getElementById('bulkStudentTextarea')?.value || '';
             const bal = Math.max(0, Math.floor(Number(document.getElementById('bulkInitialBalanceInput')?.value || 50000)));
             const replace = Boolean(document.getElementById('bulkReplaceExistingCheckbox')?.checked);
             const names = raw.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
             if (!names.length) return showNotice('등록할 이름을 입력해 주세요.');
+            if (!Number.isSafeInteger(bal)) return showNotice('시작 잔액을 올바르게 입력해 주세요.');
 
-            if (replace) appState.students = [];
-            names.forEach((nm, i) => {
-                const no = appState.students.length + i + 1;
-                const stu = {
-                    id: 'stu_' + Date.now() + '_' + i,
-                    name: nm,
-                    accountNo: `1004-52-${String(no).padStart(4, '0')}`,
-                    pin: '1111',
-                    balance: bal
-                };
-                appState.students.push(stu);
-                addTx(stu.id, stu.name, 'in', bal, '계좌 개설 초기 지원금');
-            });
-            saveState(true);
-            closeModal('bulkStudentModal');
-            renderTeacherView();
-            showNotice(`${names.length}명의 학생 계좌가 등록되었습니다.`);
+            await registerStudents(names, bal, replace, 'bulkStudentModal');
         }
 
         function openImportRosterModal() {
@@ -3113,97 +3474,67 @@ service cloud.firestore {
             openModal('importRosterModal');
         }
 
-        function applyRosterFromLink() {
-            const link = (document.getElementById('importRosterLinkInput')?.value || '').trim();
-            if (!link) return showNotice('배포 링크를 입력해 주세요.');
+        async function applyRosterFromLink() {
+            const text = (document.getElementById('importRosterLinkInput')?.value || '').trim();
+            if (!text) return showNotice('배포 링크를 입력해 주세요.');
 
             try {
-                const parsedUrl = new URL(link, window.location.origin);
-                const roomParam = parsedUrl.searchParams.get('room');
-                const fbParam = parsedUrl.searchParams.get('fb');
-                if (roomParam || fbParam) {
-                    let parsedFb = activeCloudSettings.firebaseConfig;
-                    if (fbParam) {
-                        try {
-                            const binaryStr = atob(decodeURIComponent(fbParam.trim()));
-                            const bytes = new Uint8Array(binaryStr.length);
-                            for (let i = 0; i < binaryStr.length; i++) {
-                                bytes[i] = binaryStr.charCodeAt(i);
-                            }
-                            parsedFb = JSON.parse(new TextDecoder().decode(bytes));
-                        } catch (_) {
-                            try {
-                                parsedFb = JSON.parse(decodeURIComponent(atob(decodeURIComponent(fbParam))));
-                            } catch (__) {
-                                try {
-                                    parsedFb = JSON.parse(decodeURIComponent(atob(fbParam)));
-                                } catch (___) {}
-                            }
-                        }
+                // URLSearchParams already decodes the text in the query string.
+                const isLink = /^(https?:\/\/|\/|\?)/i.test(text);
+                const url = isLink ? new URL(text, window.location.origin) : null;
+                const room = url?.searchParams.get('room');
+                const config = url?.searchParams.get('fb');
+                if (room || config) {
+                    let firebaseConfig = activeCloudSettings.firebaseConfig;
+                    if (config) {
+                        const bytes = Uint8Array.from(atob(config.trim()), c => c.charCodeAt(0));
+                        let json = new TextDecoder().decode(bytes);
+                        if (json.startsWith('%7B') || json.startsWith('%7b')) json = decodeURIComponent(json);
+                        firebaseConfig = JSON.parse(json);
                     }
-                    activeCloudSettings = {
-                        roomCode: (roomParam || activeCloudSettings.roomCode || 'our-class-bank').trim(),
-                        firebaseConfig: parsedFb
-                    };
-                    localStorage.setItem(CLOUD_SETTINGS_KEY, JSON.stringify(activeCloudSettings));
+                    if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
+                        return showNotice('이 링크에서 학급 클라우드 설정을 읽을 수 없어요.');
+                    }
+                    if (connectingCloud) return showNotice('클라우드 연결 중이에요. 잠시 기다려 주세요.');
+                    const settings = {roomCode: room?.trim() || activeCloudSettings.roomCode, firebaseConfig};
+                    if (!await connectToSelectedRoom(settings)) return;
                     closeModal('importRosterModal');
-                    initCloudSync();
                     showNotice('우리반 클라우드 동기화 링크를 연결했습니다!');
                     return;
                 }
 
-                const rawRoster =
-                    parsedUrl.searchParams.get('roster') ||
-                    parsedUrl.searchParams.get('students') ||
-                    parsedUrl.searchParams.get('names') ||
-                    '';
+                const roster = url ? url.searchParams.get('roster') || url.searchParams.get('students') ||
+                    url.searchParams.get('names') : text;
+                const names = (roster || '').split(/[\n,]+/).map(name => name.trim()).filter(Boolean);
+                if (!names.length) return showNotice('링크에 명단이 없어요. 선생님이 보낸 링크를 확인해 주세요.');
+                if (activeCloudSettings.firebaseConfig || cloudSession) {
+                    return showNotice('클라우드 학급 명단은 선생님 모드에서 관리해 주세요.');
+                }
 
-                if (rawRoster) {
-                    const names = decodeURIComponent(rawRoster)
-                        .split(/[\n,]+/)
-                        .map((s) => s.trim())
-                        .filter(Boolean);
-
-                    if (names.length > 0) {
-                        appState.students = names.map((nm, i) => ({
-                            id: 'stu_' + Date.now() + '_' + i,
-                            name: nm,
-                            accountNo: `1004-52-${String(i + 1).padStart(4, '0')}`,
-                            pin: '1111',
-                            balance: 50000
-                        }));
-                        appState.loggedInStudentId = null;
-                        saveState(true);
-                        closeModal('importRosterModal');
-                        renderAll();
-                        showNotice(`${names.length}명의 우리반 명단을 불러왔습니다.`);
-                        return;
+                if (!await commitLatestState(state => {
+                    const existing = new Map();
+                    for (const student of state.students) {
+                        if (!existing.has(student.name)) existing.set(student.name, []);
+                        existing.get(student.name).push(student);
                     }
-                }
-            } catch (_) {
-                const directNames = link
-                    .split(/[\n,]+/)
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                if (directNames.length > 0 && !link.startsWith('http')) {
-                    appState.students = directNames.map((nm, i) => ({
-                        id: 'stu_' + Date.now() + '_' + i,
-                        name: nm,
-                        accountNo: `1004-52-${String(i + 1).padStart(4, '0')}`,
-                        pin: '1111',
-                        balance: 50000
-                    }));
-                    appState.loggedInStudentId = null;
-                    saveState(true);
-                    closeModal('importRosterModal');
-                    renderAll();
-                    showNotice(`${directNames.length}명의 우리반 명단을 적용했습니다.`);
-                    return;
-                }
+                    const numbers = new Set(state.students.map(student => student.accountNo));
+                    let next = 1;
+                    state.students = names.map(name => {
+                        const known = existing.get(name)?.shift();
+                        if (known) return known;
+                        let accountNo;
+                        do { accountNo = `1004-52-${String(next++).padStart(4, '0')}`; } while (numbers.has(accountNo));
+                        numbers.add(accountNo);
+                        return {id: 'stu_' + revision(), name, accountNo, pin: '', balance: 50000};
+                    });
+                })) return;
+                closeModal('importRosterModal');
+                renderAll();
+                showNotice(`${names.length}명의 우리반 명단을 불러왔습니다.`);
+            } catch (err) {
+                console.warn(err);
+                showNotice('명단이나 링크를 읽거나 저장하지 못했어요.');
             }
-
-            closeModal('importRosterModal');
-            showNotice('링크를 확인했습니다. 명단이 없다면 선생님 모드에서 [명단 일괄등록]으로 이름을 붙여넣어 주세요.');
         }
 
         function renderAll() {
@@ -3230,7 +3561,7 @@ service cloud.firestore {
 
         Object.assign(window, {
             handleTeacherModeClick,
-            confirmTeacherPin,
+            confirmTeacherPin, resetStudentPin,
             logoutStudent,
             handleStudentLogin,
             onLoginStudentSelectChange,
@@ -3264,8 +3595,10 @@ service cloud.firestore {
             matureSingleSavings,
             fillStockNewsPreset,
             executeStockMarketUpdate,
-            syncRealKoreanStockMarket,
-            applyManualKospiRate,
+            openCompanyRateEntry,
+            saveCompanyRateEntry,
+            renderRealStockRates,
+            applyManualStockRate,
             openAddStudentModal,
             confirmAddSingleStudent,
             openBulkStudentModal,

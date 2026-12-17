@@ -411,6 +411,11 @@
                             <i data-lucide="clock" class="w-3.5 h-3.5"></i> 학생별 예·적금 가입 내역 및 만기일 설정
                         </p>
                         <div id="adminSavingsList" class="space-y-2 max-h-[260px] overflow-y-auto pr-1"></div>
+                        <details class="mt-3 rounded-xl border border-amber-200 bg-white/90 p-2.5 text-xs text-amber-950">
+                            <summary class="cursor-pointer font-bold">만기 입금 누락 확인</summary>
+                            <p class="mt-2 leading-relaxed text-amber-900">만기 상태이고 마지막 납입 기록이 남아 있는 적금을 확인해요. 이미 지급한 금액은 다시 지급하지 마세요.</p>
+                            <div id="maturityReviewList" class="mt-2 space-y-2"></div>
+                        </details>
                     </div>
                 </div>
 
@@ -426,12 +431,15 @@
                     <div class="bg-slate-900 text-white p-3.5 rounded-xl space-y-2.5">
                         <div class="flex items-center justify-between">
                             <span class="text-xs font-bold text-emerald-400 flex items-center gap-1">
-                                <i data-lucide="globe" class="w-3.5 h-3.5"></i> 실제 종목별 등락률 입력
+                                <i data-lucide="globe" class="w-3.5 h-3.5"></i> 실제 종목별 시세 연동
                             </span>
                             <span id="realStockRatesStatus" aria-live="polite" class="text-[10px] text-slate-400">종목별 등락률 반영</span>
                         </div>
-                        <button type="button" id="companyRateEntryBtn" onclick="openCompanyRateEntry()" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-3 rounded-lg text-xs flex items-center justify-center gap-1.5 transition active:scale-98">
-                            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> 오늘의 종목별 등락률 확인·입력
+                        <button type="button" id="fetchRealStockRatesBtn" onclick="syncRealKoreanStockMarket()" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-3 rounded-lg text-xs flex items-center justify-center gap-1.5 transition active:scale-98">
+                            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> 오늘의 종목별 실제 등락률 불러오기
+                        </button>
+                        <button type="button" onclick="openCompanyRateEntry()" class="w-full rounded-lg border border-slate-600 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800">
+                            종목별 시세 확인 및 직접 입력
                         </button>
                         <section id="companyRateEntry" hidden aria-labelledby="companyRateDate" class="space-y-2 rounded-lg border border-slate-700 p-2.5">
                             <h4 id="companyRateDate" class="text-xs font-bold text-slate-200">반영일</h4>
@@ -1146,12 +1154,58 @@ service cloud.firestore {
             });
         }
 
+        function reasonableCalendarDate(value) {
+            if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+            const date = new Date(value + 'T00:00:00Z');
+            return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+        }
+
+        function repairInflatedMaturityDates(book, today) {
+            let repaired = 0;
+            for (const sav of book.savings) {
+                if (sav.type !== 'installment' || !['active', 'matured'].includes(sav.status) || sav.maturityDateManual) continue;
+                if (!reasonableCalendarDate(sav.joinedDate) || !reasonableCalendarDate(sav.maturityDate)) continue;
+                const term = Number(sav.termMonths);
+                if (![3, 6, 12].includes(term) || sav.joinedDate > today) continue;
+                const base = addDaysYMD(sav.joinedDate, term * DAYS_PER_MONTH);
+                const elapsed = Math.max(0, diffDaysYMD(sav.joinedDate, today));
+                // Old versions extended the stored date every time they rebuilt the same missed days.
+                // Clear cases are far beyond what even a missed payment on every elapsed day could explain.
+                if (diffDaysYMD(base, sav.maturityDate) <= elapsed + 31) continue;
+                const paid = Math.min(term, Math.max(1, Math.trunc(Number(sav.paidCycles) || 1)));
+                const maxMisses = Math.max(0, elapsed - (paid - 1));
+                const missedDays = new Set();
+                const prefix = `tx_sav_${sav.id}_`;
+                const rangeEnd = reasonableCalendarDate(sav.lastPaidDate) && sav.lastPaidDate < today
+                    ? sav.lastPaidDate : today;
+                const processedDays = Math.max(0, diffDaysYMD(sav.joinedDate, rangeEnd));
+                for (const tx of book.transactions) {
+                    if (tx.studentId !== sav.studentId || tx.direction !== 'out' || Number(tx.amount) !== 0 ||
+                        !String(tx.id || '').startsWith(prefix)) continue;
+                    const idTail = String(tx.id).slice(prefix.length);
+                    if (!idTail.endsWith('_miss')) continue;
+                    const date = idTail.slice(0, -5);
+                    if (reasonableCalendarDate(date) && date > sav.joinedDate && date <= rangeEnd) missedDays.add(date);
+                }
+                const stored = Number(sav.missedCount);
+                const maxProcessedMisses = Math.max(0, processedDays - (paid - 1));
+                const validStored = Number.isSafeInteger(stored) && stored >= 0 && stored <= maxProcessedMisses ? stored : 0;
+                const missed = Math.min(maxMisses, Math.max(validStored, missedDays.size));
+                const priorMaturityDate = sav.maturityDate;
+                sav.missedCount = missed;
+                sav.maturityDate = addDaysYMD(base, missed);
+                sav.maturityDateRepair = {previous: priorMaturityDate, repaired: sav.maturityDate, missed};
+                repaired++;
+            }
+            return repaired;
+        }
+
         // 실제 달력 날짜 기준으로 각 적금의 lastPaidDate ~ 오늘까지 미처리된 일수만큼 매일 자동 납입 실행
         function checkRealDayPass() {
             if (!appState) return;
             normalizeSavingsRecords();
             const today = todayYMD();
-            let changed = false;
+            let changed = repairInflatedMaturityDates(appState, today) > 0;
 
             // 각 날짜의 납입을 한 번만 처리한 다음 만기와 이자를 정산한다.
             const last = appState.lastProcessedDay || today;
@@ -1169,9 +1223,8 @@ service cloud.firestore {
                 }
             }
             if (autoSettleMaturedSavings(today)) changed = true;
-            if (changed) {
-                saveState(true);
-            }
+            if (changed) saveState(true);
+            return changed;
         }
 
         function processSingleInstallmentCycle(sav, stepDate, stepTxTime) {
@@ -1188,8 +1241,8 @@ service cloud.firestore {
                 return false;
             }
 
-            // 만기일 당일 또는 그 이후에는 추가 회차 출금을 하지 않고 만기 정산 대상으로 넘김
-            if (sav.maturityDate && diffDaysYMD(sav.maturityDate, stepDate) >= 0) {
+            // 교사가 직접 지정한 만기일은 그대로 적용하고, 일반 적금은 남은 납입을 계속 처리한다.
+            if (sav.maturityDateManual && sav.maturityDate && diffDaysYMD(sav.maturityDate, stepDate) >= 0) {
                 sav.lastPaidDate = stepDate;
                 return true;
             }
@@ -1203,6 +1256,12 @@ service cloud.firestore {
             if (!Number.isSafeInteger(payAmt) || payAmt <= 0) {
                 sav.lastPaidDate = stepDate;
                 return false;
+            }
+
+            const missId = `tx_sav_${sav.id}_${stepDate}_miss`;
+            if (appState.transactions.some(tx => tx.id === missId && tx.studentId === sav.studentId)) {
+                sav.lastPaidDate = stepDate;
+                return true;
             }
 
             if (stu && Number(stu.balance || 0) >= payAmt) {
@@ -1231,7 +1290,7 @@ service cloud.firestore {
                     'out',
                     0,
                     `${sav.productName} 납입 잔액 부족 → 만기일 +1일 연장 (${sav.maturityDate})`,
-                    stepTxTime
+                    stepTxTime, appState, missId
                 );
             }
             return true;
@@ -1244,6 +1303,8 @@ service cloud.firestore {
 
             appState.savings.forEach((sav) => {
                 if (sav.status !== 'active') return;
+                if (sav.type === 'installment' && !sav.maturityDateManual &&
+                    Number(sav.paidCycles || 0) < Number(sav.termMonths || 12)) return;
                 const matDate = sav.maturityDate || '';
                 // 명시된 만기일(maturityDate)이 오늘 이상일 때만 만기 지급 처리
                 if (matDate && diffDaysYMD(matDate, ref) >= 0) {
@@ -2179,7 +2240,7 @@ service cloud.firestore {
                             const perCycle = Number(s.monthlyAmount || summary.currentPrincipal);
                             const statusText =
                                 s.type === 'installment'
-                                    ? `${paidCycles}/${months}회차 납입 · 매일 ${formatWon(perCycle)}`
+                                    ? (paidCycles >= months ? `${paidCycles}/${months}회차 납입 완료 · 만기일에 입금` : `${paidCycles}/${months}회차 납입 · 매일 ${formatWon(perCycle)}`)
                                     : '일시 예치 완료';
                             return `
                                 <div class="bg-white/95 rounded-2xl p-3.5 border border-amber-200/80 space-y-2.5 text-xs shadow-2xs">
@@ -2218,6 +2279,14 @@ service cloud.firestore {
                 }
             }
 
+            const completed = appState.savings.filter(s => s.studentId === stu.id && s.status === 'matured' && s.maturityPayout).slice(0, 3);
+            for (const sav of completed) {
+                const result = document.createElement('p');
+                result.className = 'rounded-xl bg-white px-3 py-2 text-xs text-emerald-800';
+                const payout = sav.maturityPayout;
+                result.textContent = `${sav.productName} 만기 입금 완료 · 원금 ${formatWon(payout.principal)} + 이자 ${formatWon(payout.interest)}`;
+                savList?.append(result);
+            }
             renderMarketPrices('studentPriceRows');
             renderNews('studentNews');
             const ownedStocks = appState.stocks.filter((stk) => Number((stk.holdings && stk.holdings[stu.id]) || 0) > 0);
@@ -2761,45 +2830,145 @@ service cloud.firestore {
             showNotice('하루(한 달) 경과 처리를 실행했습니다. 적금 자동 출금 및 거래 기록을 확인해 보세요.');
         }
 
-        function settleOneSavings(savId, customTime = null) {
-            const sav = appState.savings.find((s) => s.id === savId);
-            if (!sav || sav.status !== 'active') return false;
-            const stu = appState.students.find((s) => s.id === sav.studentId);
-            const principal = Number(sav.principal || 0);
+        function hasSavingsPayout(book, sav) {
+            if (sav.maturityPayout) return true;
+            return book.transactions.some(tx => {
+                if (tx.studentId !== sav.studentId || tx.direction !== 'in') return false;
+                if (tx.id === 'tx_maturity_' + sav.id || tx.savingsId === sav.id) return true;
+                const memo = String(tx.memo || '');
+                if (!memo.startsWith(String(sav.productName || '')) || !memo.includes('만기 지급')) return false;
+                // Older records used only a memo. Treat an existing payout since account opening conservatively.
+                return !sav.joinedDate || dateFromTransaction(tx) >= sav.joinedDate;
+            });
+        }
+
+        function settleOneSavings(savId, customTime = null, book = appState, recover = false) {
+            const sav = book.savings.find(s => s.id === savId);
+            if (!sav || (recover ? sav.status !== 'matured' : sav.status !== 'active')) return false;
+            const stu = book.students.find(s => s.id === sav.studentId);
+            const principal = Number(sav.principal);
             const interest = calculateExpectedSavingsInterest(sav);
             const total = principal + interest;
+            const balance = Number(stu?.balance) + total;
+            if (!stu || principal <= 0 || interest < 0 ||
+                ![principal, interest, total, balance].every(Number.isSafeInteger)) return false;
 
-            if (stu) stu.balance += total;
+            // New payouts have a per-account ID. Legacy repair additionally checks older credit memos.
+            if (sav.maturityPayout || book.transactions.some(tx => tx.id === 'tx_maturity_' + sav.id) ||
+                (recover && hasSavingsPayout(book, sav))) return false;
+            const time = customTime || formatYmdToTxTime(todayYMD(), nowShortTime().split(' ')[1]);
+            stu.balance = balance;
             sav.status = 'matured';
-            addTx(
-                sav.studentId,
-                sav.studentName,
-                'in',
-                total,
-                `${sav.productName}(${sav.termLabel || '1년'}) 만기 지급 (원금 ${formatWon(principal)} + 이자 ${formatWon(interest)})`,
-                customTime
-            );
+            sav.maturityPayout = {principal, interest, amount: total, time};
+            addTx(sav.studentId, stu.name, 'in', total,
+                `${sav.productName}(${sav.termLabel || '1년'}) 만기 지급${recover ? ' 복구' : ''} (원금 ${formatWon(principal)} + 이자 ${formatWon(interest)})`,
+                time, book, 'tx_maturity_' + sav.id);
             return true;
         }
 
-        function matureSingleSavings(savId) {
-            if (settleOneSavings(savId)) {
-                saveState(true);
-                renderTeacherView();
-                showNotice('해당 예·적금이 즉시 만기 처리되었습니다.');
+        function canReviewMaturity(book, sav) {
+            const months = Number(sav.termMonths);
+            const amount = Number(sav.monthlyAmount);
+            if (sav.status !== 'matured' || sav.type !== 'installment' || !sav.id ||
+                !/^\d{4}-\d{2}-\d{2}$/.test(sav.maturityDate || '') ||
+                sav.maturityDate > todayYMD() || ![3, 6, 12].includes(months) ||
+                Number(sav.paidCycles) < months || !Number.isSafeInteger(amount) || amount <= 0 ||
+                Number(sav.principal) !== months * amount || hasSavingsPayout(book, sav) ||
+                !book.students.some(student => student.id === sav.studentId)) return false;
+            // A marked-as-matured row without a credit is ambiguous once history has been truncated.
+            // Require evidence of the final debit and leave the recovery decision to the teacher.
+            const lastCycle = new RegExp(`(?:^|\\s)${months}\\s*/\\s*${months}\\s*회차`);
+            return book.transactions.some(tx =>
+                tx.studentId === sav.studentId && tx.direction === 'out' &&
+                Number(tx.amount) === amount && String(tx.memo || '').startsWith(sav.productName) &&
+                lastCycle.test(tx.memo) &&
+                dateFromTransaction(tx) >= sav.joinedDate &&
+                dateFromTransaction(tx) <= sav.maturityDate
+            );
+        }
+
+        function dateFromTransaction(tx) {
+            const date = new Date(parseTxTimeToTimestamp(tx));
+            return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        }
+
+        function renderMaturityReview() {
+            const box = document.getElementById('maturityReviewList');
+            const candidates = appState.savings.filter(sav => canReviewMaturity(appState, sav));
+            box.replaceChildren();
+            if (!candidates.length) {
+                box.textContent = '현재 장부에서 확인할 수 있는 만기 입금 누락 후보가 없습니다.';
+                return;
+            }
+            for (const sav of candidates) {
+                const student = appState.students.find(s => s.id === sav.studentId);
+                const p = document.createElement('p');
+                const principal = Number(sav.principal);
+                const interest = calculateExpectedSavingsInterest(sav);
+                p.textContent = `${student.name} (${student.accountNo}) · ${sav.maturityDate} · 원금 ${formatWon(principal)} + 이자 ${formatWon(interest)}`;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'rounded-lg bg-amber-200 px-2 py-1 text-xs font-bold text-amber-950';
+                button.textContent = '미입금 확인 후 지급';
+                button.onclick = () => repairMaturity(sav.id);
+                const row = document.createElement('div');
+                row.className = 'space-y-1 border-t border-amber-200 pt-2';
+                row.append(p, button);
+                box.append(row);
             }
         }
 
+        let maturityRecoveryPending = false;
+        async function repairMaturity(id) {
+            if (maturityRecoveryPending || document.getElementById('teacherView').classList.contains('hidden')) return;
+            const sav = appState.savings.find(s => s.id === id);
+            if (!sav || !canReviewMaturity(appState, sav)) return showNotice('확인할 수 있는 미입금 내역이 없어요.');
+            const student = appState.students.find(s => s.id === sav.studentId);
+            const total = Number(sav.principal) + calculateExpectedSavingsInterest(sav);
+            if (!confirm(`${student.name} 학생의 잔액과 기존 거래내역을 확인했나요? 아직 만기금을 받지 않은 경우에만 ${formatWon(total)}을 지급해 주세요.`)) return;
+            maturityRecoveryPending = true;
+            try {
+                if (!await commitLatestState(book => {
+                    const latest = book.savings.find(s => s.id === id);
+                    if (!latest || !canReviewMaturity(book, latest) ||
+                        Number(latest.principal) + calculateExpectedSavingsInterest(latest) !== total ||
+                        !settleOneSavings(id, null, book, true)) {
+                        throw Error('이미 입금됐거나 장부가 변경됐어요. 거래내역을 다시 확인해 주세요.');
+                    }
+                })) return;
+                renderAll();
+                showNotice(`만기 원금과 이자 ${formatWon(total)}을 입금했어요.`);
+            } catch (err) {
+                showNotice(err.message || '만기 입금 복구를 저장하지 못했어요.');
+            } finally {
+                maturityRecoveryPending = false;
+            }
+        }
+
+        async function runTeacherMaturity(ids) {
+            if (maturityRecoveryPending || document.getElementById('teacherView').classList.contains('hidden')) return;
+            if (!ids.length) return showNotice('만기 처리할 진행 중 예·적금이 없습니다.');
+            maturityRecoveryPending = true;
+            try {
+                let done = 0;
+                if (!await commitLatestState(book => {
+                    done = ids.filter(id => settleOneSavings(id, null, book)).length;
+                })) return;
+                renderAll();
+                showNotice(done ? `${done}건의 만기 원금과 이자를 입금했어요.` : '이미 처리되었거나 입금할 수 있는 계좌가 없어요.');
+            } catch (err) {
+                showNotice(err.message || '만기 입금을 저장하지 못했어요.');
+            } finally {
+                maturityRecoveryPending = false;
+            }
+        }
+
+        function matureSingleSavings(savId) {
+            return runTeacherMaturity([savId]);
+        }
+
         function matureAllSavings() {
-            const active = appState.savings.filter((s) => s.status === 'active');
-            if (!active.length) return showNotice('만기 처리할 진행 중 예·적금이 없습니다.');
-            let done = 0;
-            active.forEach((s) => {
-                if (settleOneSavings(s.id)) done++;
-            });
-            saveState(true);
-            renderTeacherView();
-            showNotice(`${done}건의 예·적금 만기를 승인했습니다.`);
+            return runTeacherMaturity(appState.savings.filter(s => s.status === 'active').map(s => s.id));
         }
 
         function saveSingleMaturityDate(savId) {
@@ -2807,6 +2976,7 @@ service cloud.firestore {
             const sav = appState.savings.find((s) => s.id === savId);
             if (!sav || !inp || !inp.value) return showNotice('만기일을 선택해 주세요.');
             sav.maturityDate = inp.value;
+            sav.maturityDateManual = true;
             saveState(true);
             renderTeacherView();
             showNotice(`${sav.studentName}님의 만기일이 ${sav.maturityDate}로 저장되었습니다.`);
@@ -2822,6 +2992,7 @@ service cloud.firestore {
 
             active.forEach((s) => {
                 s.maturityDate = chosenDate;
+                s.maturityDateManual = true;
             });
             saveState(true);
             renderTeacherView();
@@ -2862,6 +3033,63 @@ service cloud.firestore {
             }
         }
 
+        // 모의 종목과 참고할 실제 기업을 연결한다.
+        const listedCompanies = Object.freeze({
+            stk_1: {code: '005930', name: '삼성전자'},
+            stk_2: {code: '005380', name: '현대차'},
+            stk_3: {code: '035420', name: '네이버'},
+            stk_4: {code: '003230', name: '삼양식품'},
+            stk_5: {code: '068270', name: '셀트리온'}
+        });
+        const companyPage = (company, tab) =>
+            `https://m.stock.naver.com/domestic/stock/${company.code}/${tab}`;
+
+        function companyLink(company, tab, text) {
+            const link = document.createElement('a');
+            link.className = 'text-xs font-semibold text-sky-300 underline underline-offset-2';
+            link.href = companyPage(company, tab);
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = text;
+            return link;
+        }
+
+        // This dated snapshot is part of the HTML so the page can run by itself.
+        const embeddedMarketSnapshot = {"generatedAt":"2026-12-17T06:56:58.561Z","market":{"today":"2026-12-17","quotes":{"stk_1":{"company":"삼성전자","date":"2026-12-17","rate":2.87},"stk_2":{"company":"현대차","date":"2026-12-17","rate":-0.38},"stk_3":{"company":"네이버","date":"2026-12-17","rate":1.02},"stk_4":{"company":"삼양식품","date":"2026-12-17","rate":-2.1},"stk_5":{"company":"셀트리온","date":"2026-12-17","rate":0.47}},"unavailable":[]},"news":{"articles":{"stk_1":{"company":"삼성전자","title":"코스피 5100선 되찾았다…美 기술주 훈풍에 '삼전닉스' 나란히 강세","publisher":"더팩트","date":"2026-12-17","url":"https://n.news.naver.com/mnews/article/629/0000562853"},"stk_2":{"company":"현대차","title":"산은, 국내 최초 GPU 금융주선…현대차 AI 인프라에 2.2조원 조달","publisher":"아시아경제","date":"2026-12-17","url":"https://n.news.naver.com/mnews/article/277/0005857933"},"stk_3":{"company":"네이버","title":"토스엔 뉴스, 네이버엔 대출비교…경계 무너지며 경쟁 구도","publisher":"시대신문","date":"2026-12-17","url":"https://n.news.naver.com/mnews/article/417/0001168317"},"stk_4":{"company":"삼양식품","title":"오뚜기, 해외 매출 1조 승부수…'함영준 사위' 김재우에 쏠린 눈","publisher":"더팩트","date":"2026-12-17","url":"https://n.news.naver.com/mnews/article/629/0000562673"},"stk_5":{"company":"셀트리온","title":"셀트리온, 브라질서 안과질환제 '아이덴젤트' 출시…중남미 공략","publisher":"노컷뉴스","date":"2026-12-17","url":"https://n.news.naver.com/mnews/article/079/0004221389"}},"unavailable":[]}};
+
+        // Use a separately published snapshot when available. The embedded data works independently.
+        let marketSnapshotRequest;
+        let marketSnapshotCheckedAt = 0;
+        let remoteMarketSnapshot;
+        async function getMarketSnapshot(force = false) {
+            const fallback = embeddedMarketSnapshot;
+            if (window.location.protocol === 'file:') return fallback;
+            if (!marketSnapshotRequest && (force || Date.now() - marketSnapshotCheckedAt > 60000)) {
+                marketSnapshotRequest = (async () => {
+                    try {
+                        const url = new URL('./market-data.json', window.location.href);
+                        const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(2500)});
+                        if (!response.ok || !response.headers.get('content-type')?.includes('json')) return;
+                        const data = await response.json();
+                        if (data?.market?.quotes && Date.parse(data.generatedAt) >= Date.parse(fallback.generatedAt)) {
+                            remoteMarketSnapshot = data;
+                        }
+                    } catch (_) {
+                        // The standalone version does not require this optional file.
+                    }
+                })().finally(() => {
+                    marketSnapshotRequest = null;
+                    marketSnapshotCheckedAt = Date.now();
+                });
+            }
+            if (marketSnapshotRequest) await marketSnapshotRequest;
+            return remoteMarketSnapshot || fallback;
+        }
+
+        let companyNews = embeddedMarketSnapshot.news;
+        let companyNewsRequest;
+        let companyNewsCheckedAt = 0;
+
         function renderMarketPrices(id) {
             const rows = document.getElementById(id);
             rows.replaceChildren();
@@ -2884,34 +3112,40 @@ service cloud.firestore {
             }
         }
 
-        // 모의 종목과 참고할 실제 기업을 연결한다.
-        const listedCompanies = Object.freeze({
-            stk_1: {code: '005930', name: '삼성전자'},
-            stk_2: {code: '005380', name: '현대차'},
-            stk_3: {code: '035420', name: '네이버'},
-            stk_4: {code: '003230', name: '삼양식품'},
-            stk_5: {code: '068270', name: '셀트리온'}
-        });
-        const companyPage = (company, tab) =>
-            `https://m.stock.naver.com/domestic/stock/${company.code}/${tab}`;
+        function createCompanyArticle(stock) {
+            const article = companyNews?.articles[stock.id];
+            if (!article) return null;
+            let url;
+            try { url = new URL(article.url); } catch (_) { return null; }
+            if (url.origin !== 'https://n.news.naver.com') return null;
 
-        function companyLink(company, tab, text) {
+            const block = document.createElement('div');
+            block.className = 'space-y-0.5';
+            const source = document.createElement('p');
+            source.className = 'text-[11px] text-slate-300';
+            source.textContent = `실제 기업 기사 · ${article.company}`;
             const link = document.createElement('a');
-            link.className = 'text-xs font-semibold text-sky-300 underline underline-offset-2';
-            link.href = companyPage(company, tab);
+            link.className = 'block break-words text-sm font-semibold leading-snug text-sky-300 hover:text-sky-200 underline underline-offset-2';
+            link.href = url.href;
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
-            link.textContent = text;
-            return link;
+            link.textContent = article.title;
+            const details = document.createElement('p');
+            details.className = 'text-[11px] text-slate-300';
+            details.textContent = `${article.publisher || '네이버페이 증권'} · ${article.date}`;
+            block.append(source, link, details);
+            return block;
         }
 
-        function renderNews(id) {
+        function renderNews(id, load = true) {
             const box = document.getElementById(id);
             box.replaceChildren();
             for (const stock of appState.stocks) {
-                const company = listedCompanies[stock.id];
+                const article = createCompanyArticle(stock);
                 const headline = stock.priceHeadline ? '' : stock.headline;
-                if (!company && !headline) continue;
+                const company = listedCompanies[stock.id];
+                if (!article && !headline && !company) continue;
+
                 const row = document.createElement('article');
                 row.className = 'space-y-2 py-3';
                 const name = document.createElement('h5');
@@ -2924,11 +3158,45 @@ service cloud.firestore {
                     classroom.textContent = '우리 반 뉴스 · ' + headline;
                     row.append(classroom);
                 }
-                if (company) {
-                    row.append(companyLink(company, 'news', `${company.name} 관련 뉴스 보기 ↗`));
-                }
+                if (article) row.append(article);
+                if (company) row.append(companyLink(company, 'news', `${company.name} 최신 뉴스 ↗`));
                 box.append(row);
             }
+            const loading = companyNewsRequest || (load && companyNewsStale());
+            const missing = appState.stocks.some(stock => !companyNews?.articles[stock.id]);
+            if (missing) {
+                const status = document.createElement('p');
+                status.className = 'py-2 text-xs leading-relaxed text-slate-300';
+                status.textContent = loading ? '관련 기업 기사를 불러오는 중이에요.'
+                    : !companyNews ? '관련 기업 기사를 불러오지 못했어요.'
+                    : box.childElementCount ? '조회된 기사와 발표된 뉴스만 표시돼요.' : '표시할 뉴스가 없어요.';
+                box.append(status);
+            }
+            if (load) loadCompanyNews();
+        }
+
+        function companyNewsStale() {
+            const lifetime = companyNews && !companyNews.unavailable?.length ? 600000 : 60000;
+            return Date.now() - companyNewsCheckedAt >= lifetime;
+        }
+
+        function loadCompanyNews() {
+            if (companyNewsRequest || !companyNewsStale()) return;
+            companyNewsRequest = (async () => {
+                try {
+                    const payload = (await getMarketSnapshot()).news;
+                    if (!payload?.articles || typeof payload.articles !== 'object') throw Error('Invalid news');
+                    companyNews = payload;
+                } catch (err) {
+                    console.warn(err);
+                } finally {
+                    companyNewsCheckedAt = Date.now();
+                    companyNewsRequest = null;
+                    renderNews('studentNews', false);
+                    renderNews('teacherNews', false);
+                    renderNews('exchangeNews', false);
+                }
+            })();
         }
 
         let publishing = false;
@@ -2980,6 +3248,56 @@ service cloud.firestore {
                 updated++;
             }
             return updated;
+        }
+
+        let fetchingQuotes = false;
+        async function syncRealKoreanStockMarket() {
+            if (fetchingQuotes) return;
+            const today = seoulDay();
+            const remaining = () => appState.stocks.filter(stock => stock.realQuote?.date !== today);
+            if (!remaining().length) {
+                renderRealStockRates(true);
+                return showNotice('오늘의 종목별 등락률은 모두 반영됐어요.');
+            }
+
+            const button = document.getElementById('fetchRealStockRatesBtn');
+            const original = button.innerHTML;
+            const session = cloudSession;
+            fetchingQuotes = button.disabled = true;
+            button.textContent = '종목별 실제 등락률 조회 중…';
+
+            try {
+                const data = (await getMarketSnapshot(true)).market;
+                if (!data?.quotes) throw Error('Stock quotes unavailable');
+                if (session !== cloudSession || document.getElementById('teacherView').classList.contains('hidden')) return;
+                if (today !== seoulDay()) {
+                    return showNotice('한국 날짜가 바뀌었어요. 등락률을 다시 불러와 주세요.');
+                }
+                if (data.today !== today) {
+                    openCompanyRateEntry();
+                    return showNotice('오늘 자동 조회 자료가 없어요. 시세 링크에서 확인한 오늘 등락률을 입력해 주세요.');
+                }
+                if (!remaining().some(stock => Object.hasOwn(data.quotes, stock.id) && data.quotes[stock.id]?.date === today)) {
+                    openCompanyRateEntry();
+                    return showNotice('남은 종목의 오늘 시세가 없어요. 개장 후 시세 링크에서 확인해 주세요.');
+                }
+                let updated = 0;
+                if (!await commitLatestState(state => {
+                    updated = applyCompanyQuotes(state, data.quotes, today);
+                })) return;
+                renderTeacherView();
+                renderRealStockRates(true);
+                const missing = remaining().length;
+                showNotice(updated
+                    ? `${updated}개 종목의 실제 등락률을 반영했어요.${missing ? ` 미반영 ${missing}개는 다시 조회할 수 있어요.` : ''}`
+                    : '조회한 종목의 오늘 등락률은 이미 반영됐어요.');
+            } catch (err) {
+                console.warn(err);
+                showNotice('등락률을 반영하지 못했어요. 장부 연결 상태를 확인해 주세요.');
+            } finally {
+                fetchingQuotes = button.disabled = false;
+                button.innerHTML = original;
+            }
         }
 
         function openCompanyRateEntry() {
@@ -3066,7 +3384,7 @@ service cloud.firestore {
             const raw = document.getElementById('manualStockRateInput').value.trim();
             if (!raw) return showNotice('등락률 숫자를 입력해 주세요.');
             const r = Number(raw);
-            if (!Number.isFinite(r) || Math.abs(r) > 100) return showNotice('등락률은 -100%부터 100%까지 입력해 주세요.');
+            if (!Number.isFinite(r)) return showNotice('등락률 숫자를 입력해 주세요.');
             appState.stocks.forEach((stk) => {
                 stk.price = Math.max(500, Math.round(stk.price * (1 + r / 100)));
                 stk.changeRate = r;
@@ -3124,6 +3442,7 @@ service cloud.firestore {
                 bulkDateInp.value = todayYMD(12);
             }
 
+            renderMaturityReview();
             const savWrap = document.getElementById('adminSavingsList');
             if (savWrap) {
                 const activeList = appState.savings.filter((s) => s.status === 'active');
@@ -3146,6 +3465,7 @@ service cloud.firestore {
                                 <div class="text-[11px] text-slate-500">
                                     원금 <strong>${formatWon(s.principal)}</strong> · 가입일: ${displayText(s.joinedDate || s.joinedAt)} · 만기일: <strong>${displayText(s.maturityDate)}</strong>
                                     ${s.missedCount > 0 ? `<span class="text-rose-600 font-bold"> (미납 ${s.missedCount}회)</span>` : ''}
+                                    ${s.maturityDateRepair && !s.maturityDateManual ? '<span class="ml-1 text-blue-700 font-bold">기존 만기일 오류 보정</span>' : ''}
                                 </div>
                                 <div class="flex items-center justify-between gap-2 pt-1">
                                     <div class="flex items-center gap-1.5">
@@ -3595,6 +3915,7 @@ service cloud.firestore {
             matureSingleSavings,
             fillStockNewsPreset,
             executeStockMarketUpdate,
+            syncRealKoreanStockMarket,
             openCompanyRateEntry,
             saveCompanyRateEntry,
             renderRealStockRates,
@@ -3626,11 +3947,7 @@ service cloud.firestore {
             await initCloudSync();
             renderAll();
             setInterval(() => {
-                const prevDay = appState.lastProcessedDay;
-                checkRealDayPass();
-                if (prevDay !== appState.lastProcessedDay) {
-                    renderAll();
-                }
+                if (checkRealDayPass()) renderAll();
             }, 60 * 1000);
         });
     </script>
